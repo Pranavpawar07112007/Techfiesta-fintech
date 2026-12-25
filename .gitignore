@@ -38,7 +38,14 @@ yarn-error.log*
 next-env.d.ts
 
 .genkit/*
-.env*
+.env
+.env.local
+.env*.local
+backend/.env
+backend/.venv/
+__pycache__/
+!.env.local.example
+!backend/.env.example
 
 # firebase
 firebase-debug.log

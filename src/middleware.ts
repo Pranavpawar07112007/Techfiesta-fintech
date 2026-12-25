@@ -1,22 +1,19 @@
-
-import { type NextRequest, NextResponse } from 'next/server';
+import { type NextRequest } from 'next/server';
+import { updateSession } from '@/lib/supabase/middleware';
 
 export async function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  const requestHeaders = new Headers(request.headers);
-  
-  // Pass the original URL to be used in the layout for header visibility
-  requestHeaders.set('next-url', pathname);
-
-  // Allow the request to proceed with the added header
-  return NextResponse.next({
-    request: {
-      headers: requestHeaders,
-    },
-  });
+  return await updateSession(request);
 }
 
 export const config = {
-  // Match all paths except for static assets and the Next.js metadata routes.
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],
+  matcher: [
+    /*
+     * Match all request paths except:
+     * - _next/static (static files)
+     * - _next/image (image optimization files)
+     * - favicon.ico (favicon file)
+     * - static image/asset extensions
+     */
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+  ],
 };

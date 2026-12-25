@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,18 +11,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { useUser, useFirestore } from '@/firebase';
-import { doc, writeBatch, increment } from 'firebase/firestore';
-import type { WithId } from '@/firebase/firestore/use-collection';
-import type { Transaction } from '@/app/transactions/page';
-import { useToast } from '@/hooks/use-toast';
-import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { apiDelete } from '@/lib/api-client';
+import { useToast } from '@/hooks/use-toast';
+import type { TransactionRow } from '@/lib/supabase/types';
 
 interface DeleteMultipleTransactionsDialogProps {
   isOpen: boolean;
   setIsOpen: (isOpen: boolean) => void;
-  transactions: WithId<Transaction>[];
+  transactions: TransactionRow[];
   onConfirm: () => void;
 }
 
@@ -31,65 +29,40 @@ export function DeleteMultipleTransactionsDialog({
   transactions,
   onConfirm,
 }: DeleteMultipleTransactionsDialogProps) {
-  const { user } = useUser();
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [isDeleting, setIsDeleting] = useState(false);
 
   const handleDelete = async () => {
-    if (!user || !firestore || transactions.length === 0) return;
+    if (transactions.length === 0) return;
 
     setIsDeleting(true);
     try {
-      const batch = writeBatch(firestore);
-      const accountBalanceChanges: { [accountId: string]: number } = {};
+      const results = await Promise.allSettled(
+        transactions.map((txn) => apiDelete(`/api/v1/transactions/${txn.id}`))
+      );
+      const failedCount = results.filter((r) => r.status === 'rejected').length;
+      const deletedCount = transactions.length - failedCount;
 
-      transactions.forEach(transaction => {
-        // Delete the transaction document
-        const transactionRef = doc(firestore, 'users', user.uid, 'transactions', transaction.id);
-        batch.delete(transactionRef);
-
-        // Aggregate balance changes
-        const amount = Math.abs(transaction.amount);
-        if (transaction.type === 'expense' && transaction.accountId) {
-          accountBalanceChanges[transaction.accountId] = (accountBalanceChanges[transaction.accountId] || 0) + amount;
-        } else if (transaction.type === 'income' && transaction.accountId) {
-          accountBalanceChanges[transaction.accountId] = (accountBalanceChanges[transaction.accountId] || 0) - amount;
-        } else if (transaction.type === 'transfer' && transaction.fromAccountId && transaction.toAccountId) {
-            accountBalanceChanges[transaction.fromAccountId] = (accountBalanceChanges[transaction.fromAccountId] || 0) + amount;
-            accountBalanceChanges[transaction.toAccountId] = (accountBalanceChanges[transaction.toAccountId] || 0) - amount;
-        } else if (transaction.type === 'investment' && transaction.investmentId) {
-            // Investment and goal reversions are direct increments, not aggregated
-            const investmentRef = doc(firestore, 'users', user.uid, 'investments', transaction.investmentId);
-            batch.update(investmentRef, { currentValue: increment(-amount) });
-        }
-        if (transaction.goalId) {
-            const goalRef = doc(firestore, 'users', user.uid, 'goals', transaction.goalId);
-            batch.update(goalRef, { currentAmount: increment(-amount) });
-        }
-      });
-      
-      // Apply aggregated balance changes to accounts
-      for (const accountId in accountBalanceChanges) {
-          const accountRef = doc(firestore, 'users', user.uid, 'accounts', accountId);
-          batch.update(accountRef, { balance: increment(accountBalanceChanges[accountId]) });
+      if (failedCount === 0) {
+        toast({
+          title: 'Transactions Deleted',
+          description: `${deletedCount} transaction(s) have been deleted.`,
+        });
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Partial Delete',
+          description: `Deleted ${deletedCount}, failed to delete ${failedCount}.`,
+        });
       }
 
-      await batch.commit();
-
-      toast({
-        title: 'Success',
-        description: `${transactions.length} transactions have been deleted.`,
-      });
-
-      onConfirm(); // Callback to reset selection state on the page
+      onConfirm();
       setIsOpen(false);
-    } catch (error) {
-      console.error("Error deleting multiple transactions:", error);
+    } catch {
       toast({
         variant: 'destructive',
         title: 'Error',
-        description: 'Could not delete transactions. Please try again.',
+        description: 'Could not delete selected transactions.',
       });
     } finally {
       setIsDeleting(false);
@@ -100,15 +73,20 @@ export function DeleteMultipleTransactionsDialog({
     <AlertDialog open={isOpen} onOpenChange={setIsOpen}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+          <AlertDialogTitle>Delete Selected Transactions?</AlertDialogTitle>
           <AlertDialogDescription>
-            This action cannot be undone. This will permanently delete the selected {transactions.length} transaction(s) and revert any associated account balance changes.
+            This action cannot be undone. This will permanently delete{' '}
+            {transactions.length} selected transaction(s).
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={handleDelete} disabled={isDeleting} className="bg-destructive hover:bg-destructive/90">
-            {isDeleting && <Loader2 className="mr-2 animate-spin" />}
+          <AlertDialogAction
+            onClick={() => void handleDelete()}
+            disabled={isDeleting}
+            className="bg-destructive hover:bg-destructive/90"
+          >
+            {isDeleting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Delete
           </AlertDialogAction>
         </AlertDialogFooter>

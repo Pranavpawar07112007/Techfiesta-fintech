@@ -16,8 +16,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2, AlertTriangle, CheckCircle } from 'lucide-react';
-import { useAuth } from '@/firebase';
-import { sendPasswordResetEmail } from 'firebase/auth';
+import { createClient } from '@/lib/supabase/client';
 import { Alert, AlertDescription } from './ui/alert';
 
 const forgotPasswordSchema = z.object({
@@ -48,22 +47,21 @@ export function ForgotPasswordDialog({
     error?: string | null;
     success?: string | null;
   }>({});
-  const auth = useAuth();
 
   const onSubmit = async (data: ForgotPasswordFormData) => {
     setFormState({});
     try {
-      await sendPasswordResetEmail(auth, data.email);
-      setFormState({
-        success: `If an account exists for ${data.email}, a password reset link has been sent.`,
+      const supabase = createClient();
+      await supabase.auth.resetPasswordForEmail(data.email, {
+        redirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error('Password reset error:', error);
-      // We show a generic success message even for errors to prevent email enumeration
-      setFormState({
-        success: `If an account exists for ${data.email}, a password reset link has been sent.`,
-      });
     }
+    // Always display a generic message to avoid email enumeration.
+    setFormState({
+      success: `If an account exists for ${data.email}, a password reset link has been sent.`,
+    });
   };
 
   const handleOpenChange = (open: boolean) => {
@@ -80,13 +78,16 @@ export function ForgotPasswordDialog({
         <DialogHeader>
           <DialogTitle>Reset Your Password</DialogTitle>
           <DialogDescription>
-            Enter your email address and we'll send you a link to reset your
-            password.
+            Enter your email address and we&apos;ll send you a link to reset
+            your password.
           </DialogDescription>
         </DialogHeader>
         {formState.success ? (
           <div className="py-4">
-            <Alert variant="default" className='border-green-500/50 text-green-700 dark:text-green-400'>
+            <Alert
+              variant="default"
+              className="border-emerald-500/50 text-emerald-700 dark:text-emerald-400"
+            >
               <CheckCircle className="h-4 w-4" />
               <AlertDescription>{formState.success}</AlertDescription>
             </Alert>
@@ -94,12 +95,12 @@ export function ForgotPasswordDialog({
         ) : (
           <form onSubmit={handleSubmit(onSubmit)} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="email" className="text-right">
+              <Label htmlFor="reset-email" className="text-right">
                 Email
               </Label>
               <div className="col-span-3">
                 <Input
-                  id="email"
+                  id="reset-email"
                   type="email"
                   {...register('email')}
                   className={errors.email ? 'border-destructive' : ''}

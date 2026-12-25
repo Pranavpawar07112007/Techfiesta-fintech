@@ -7,7 +7,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  CardFooter
+  CardFooter,
 } from '@/components/ui/card';
 import {
   ChartContainer,
@@ -15,31 +15,19 @@ import {
   ChartTooltipContent,
   ChartLegend,
   ChartLegendContent,
-  ChartConfig,
+  type ChartConfig,
 } from '@/components/ui/chart';
 import { PieChart, Pie } from 'recharts';
 import { Skeleton } from '../ui/skeleton';
 import { Button } from '../ui/button';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
-import type { WithId } from '@/firebase/firestore/use-collection';
-
-interface Transaction {
-    amount: number;
-    category: string;
-}
+import type { TransactionRow } from '@/lib/supabase/types';
 
 interface ExpenseDistributionChartProps {
-    transactions: WithId<Transaction>[];
-    isLoading: boolean;
+  transactions: TransactionRow[];
+  isLoading: boolean;
 }
-
-const formatCurrency = (amount: number) => {
-  return amount.toLocaleString('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-  });
-};
 
 const CHART_COLORS = [
   'hsl(var(--chart-1))',
@@ -49,14 +37,19 @@ const CHART_COLORS = [
   'hsl(var(--chart-5))',
 ];
 
-export function ExpenseDistributionChart({ transactions, isLoading }: ExpenseDistributionChartProps) {
-  
+export function ExpenseDistributionChart({
+  transactions,
+  isLoading,
+}: ExpenseDistributionChartProps) {
   const { chartData, chartConfig } = useMemo(() => {
-    const expenseData = transactions.reduce((acc, t) => {
-      const expense = Math.abs(t.amount);
-      acc[t.category] = (acc[t.category] || 0) + expense;
-      return acc;
-    }, {} as Record<string, number>);
+    const expenseData = transactions.reduce(
+      (acc, t) => {
+        const expense = Math.abs(Number(t.amount || 0));
+        acc[t.category] = (acc[t.category] || 0) + expense;
+        return acc;
+      },
+      {} as Record<string, number>
+    );
 
     const sortedData = Object.entries(expenseData)
       .map(([category, total]) => ({ category, total }))
@@ -84,9 +77,7 @@ export function ExpenseDistributionChart({ transactions, isLoading }: ExpenseDis
     <Card className="h-full flex flex-col">
       <CardHeader>
         <CardTitle>Expense Distribution</CardTitle>
-        <CardDescription>
-          Top 5 spending categories this month.
-        </CardDescription>
+        <CardDescription>Top 5 spending categories this month.</CardDescription>
       </CardHeader>
       <CardContent className="flex-1 flex items-center justify-center">
         {isLoading ? (
@@ -104,8 +95,7 @@ export function ExpenseDistributionChart({ transactions, isLoading }: ExpenseDis
                 nameKey="name"
                 innerRadius={60}
                 strokeWidth={5}
-              >
-              </Pie>
+              />
               <ChartLegend
                 content={<ChartLegendContent nameKey="name" />}
                 className="flex-row flex-wrap justify-center [&>*]:basis-1/4 [&>*]:justify-center"
@@ -118,10 +108,10 @@ export function ExpenseDistributionChart({ transactions, isLoading }: ExpenseDis
           </div>
         )}
       </CardContent>
-       <CardFooter className="flex-col items-center gap-2 text-sm pt-4">
+      <CardFooter className="flex-col items-center gap-2 text-sm pt-4">
         <Button asChild variant="outline" className="w-full">
           <Link href="/analytics">
-            View Full Analytics <ArrowRight className="ml-2" />
+            View Full Analytics <ArrowRight className="ml-2 h-4 w-4" />
           </Link>
         </Button>
       </CardFooter>

@@ -1,7 +1,7 @@
 'use server';
 
-import type { Transaction } from '@/app/page';
-import { parse, format } from 'date-fns';
+import type { TransactionRow } from '@/lib/supabase/types';
+import { format, parseISO } from 'date-fns';
 
 export interface CategoryData {
   category: string;
@@ -21,37 +21,43 @@ export interface AnalyticsData {
 }
 
 export async function getAnalyticsData(
-  transactions: Transaction[]
+  transactions: TransactionRow[]
 ): Promise<AnalyticsData> {
   const expenseByCategoryMap = new Map<string, number>();
   const incomeByCategoryMap = new Map<string, number>();
-  const monthlyOverviewMap = new Map<string, { income: number; expense: number }>();
+  const monthlyOverviewMap = new Map<
+    string,
+    { income: number; expense: number; sortKey: string }
+  >();
 
-  transactions.forEach((t) => {
-    const date = parse(t.date, 'yyyy-MM-dd', new Date());
-    const month = format(date, 'MMM yyyy');
+  for (const t of transactions) {
+    const rawDate = (t.txn_timestamp || '').slice(0, 10);
+    const parsed = rawDate ? parseISO(rawDate) : new Date();
+    if (Number.isNaN(parsed.getTime())) continue;
 
-    // Initialize monthly overview if it doesn't exist
-    if (!monthlyOverviewMap.has(month)) {
-      monthlyOverviewMap.set(month, { income: 0, expense: 0 });
+    const sortKey = format(parsed, 'yyyy-MM');
+    const monthLabel = format(parsed, 'MMM yyyy');
+    if (!monthlyOverviewMap.has(sortKey)) {
+      monthlyOverviewMap.set(sortKey, { income: 0, expense: 0, sortKey });
     }
-    const monthData = monthlyOverviewMap.get(month)!;
+    const monthData = monthlyOverviewMap.get(sortKey)!;
+    const amt = Math.abs(Number(t.amount) || 0);
 
-    if (t.amount < 0) {
-      // Expense
-      const expense = Math.abs(t.amount);
-      monthData.expense += expense;
-
-      const currentTotal = expenseByCategoryMap.get(t.category) || 0;
-      expenseByCategoryMap.set(t.category, currentTotal + expense);
+    if (t.txn_type === 'DEBIT') {
+      monthData.expense += amt;
+      expenseByCategoryMap.set(
+        t.category,
+        (expenseByCategoryMap.get(t.category) || 0) + amt
+      );
     } else {
-      // Income
-      monthData.income += t.amount;
-      
-      const currentTotal = incomeByCategoryMap.get(t.category) || 0;
-      incomeByCategoryMap.set(t.category, currentTotal + t.amount);
+      monthData.income += amt;
+      incomeByCategoryMap.set(
+        t.category,
+        (incomeByCategoryMap.get(t.category) || 0) + amt
+      );
     }
-  });
+    void monthLabel;
+  }
 
   const expenseByCategory = Array.from(
     expenseByCategoryMap.entries(),
@@ -63,10 +69,13 @@ export async function getAnalyticsData(
     ([category, total]) => ({ category, total })
   ).sort((a, b) => b.total - a.total);
 
-  const monthlyOverview = Array.from(
-    monthlyOverviewMap.entries(),
-    ([month, { income, expense }]) => ({ month, income, expense })
-  ).sort((a,b) => parse(a.month, 'MMM yyyy', new Date()).getTime() - parse(b.month, 'MMM yyyy', new Date()).getTime());
+  const monthlyOverview = Array.from(monthlyOverviewMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([sortKey, { income, expense }]) => ({
+      month: format(parseISO(`${sortKey}-01`), 'MMM yyyy'),
+      income,
+      expense,
+    }));
 
   return { expenseByCategory, incomeByCategory, monthlyOverview };
 }

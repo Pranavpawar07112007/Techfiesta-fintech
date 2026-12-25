@@ -11,132 +11,175 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Chrome, AlertTriangle } from 'lucide-react';
+import { Chrome, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { initiateEmailSignUp, useAuth, useFirestore, initiateGoogleSignIn, useUser, setDocumentNonBlocking } from '@/firebase';
-import { FormEventHandler, useEffect, useState } from 'react';
+import { type FormEventHandler, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { doc, collection, getDocs, writeBatch } from 'firebase/firestore';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import Image from 'next/image';
-
+import { createClient } from '@/lib/supabase/client';
+import { isSupabaseConfigured } from '@/lib/supabase/config';
 
 export default function SignupPage() {
-  const auth = useAuth();
-  const firestore = useFirestore();
-  const { user, isUserLoading } = useUser();
   const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
-
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const supabaseReady = isSupabaseConfigured();
+  const [error, setError] = useState<string | null>(
+    !supabaseReady
+      ? 'Supabase is not configured yet. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to .env.local (from Pranav/Durvesh) to enable signup.'
+      : null
+  );
+  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
-    if (!isUserLoading && user) {
-      router.push('/dashboard');
+    if (!supabaseReady) {
+      setIsCheckingSession(false);
+      return;
     }
-  }, [user, isUserLoading, router]);
 
-  const seedAchievements = async () => {
-    if (!firestore) return;
-    const achievementsRef = collection(firestore, 'achievements');
-    const snapshot = await getDocs(achievementsRef);
-    if (snapshot.empty) {
-      const batch = writeBatch(firestore);
-      
-      const achievements = [
-        { id: 'first-transaction', name: 'First Transaction', description: 'Record your first income or expense.', points: 10, icon: 'DollarSign' },
-        { id: 'budget-setter', name: 'Budget Setter', description: 'Create your first monthly budget.', points: 20, icon: 'Target' },
-        { id: 'goal-getter', name: 'Goal Getter', description: 'Create your first savings goal.', points: 20, icon: 'Flag' },
-        { id: 'investment-starter', name: 'Investment Starter', description: 'Add your first investment to your portfolio.', points: 30, icon: 'TrendingUp' },
-        { id: 'savvy-saver', name: 'Savvy Saver', description: 'Add funds to a savings goal for the first time.', points: 15, icon: 'PiggyBank' },
-        { id: 'budget-champion', name: 'Budget Champion', description: 'Stay within your budget for a full month.', points: 50, icon: 'Trophy' }
-      ];
+    const supabase = createClient();
+    let isMounted = true;
 
-      achievements.forEach(ach => {
-        const ref = doc(firestore, 'achievements', ach.id);
-        batch.set(ref, ach);
-      });
-      
-      await batch.commit();
-    }
-  };
+    const checkSession = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!isMounted) return;
+      if (session?.user) {
+        router.replace('/dashboard');
+        return;
+      }
+      setIsCheckingSession(false);
+    };
 
+    void checkSession();
 
-  const handleEmailSignup: FormEventHandler<HTMLFormElement> = async (event) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        router.replace('/dashboard');
+        router.refresh();
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
+  }, [router, supabaseReady]);
+
+  const handleEmailSignup: FormEventHandler<HTMLFormElement> = async (
+    event
+  ) => {
     event.preventDefault();
+    if (!supabaseReady) {
+      setError('Supabase is not configured yet. Add real keys to .env.local to sign up.');
+      return;
+    }
     setError(null);
-    const target = event.currentTarget;
-    const email = (target.elements.namedItem('email') as HTMLInputElement).value;
-    const password = (target.elements.namedItem('password') as HTMLInputElement).value;
-    const firstName = (target.elements.namedItem('firstName') as HTMLInputElement).value;
-    const lastName = (target.elements.namedItem('lastName') as HTMLInputElement).value;
+    setConfirmationMessage(null);
+    setIsSubmitting(true);
+
+    const formData = new FormData(event.currentTarget);
+    const firstName = String(formData.get('firstName') ?? '').trim();
+    const lastName = String(formData.get('lastName') ?? '').trim();
+    const email = String(formData.get('email') ?? '').trim();
+    const password = String(formData.get('password') ?? '');
+    const fullName = `${firstName} ${lastName}`.trim();
+
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      setIsSubmitting(false);
+      return;
+    }
 
     try {
-      const userCredential = await initiateEmailSignUp(auth, email, password);
-      
-      if (userCredential?.user) {
-        const profileRef = doc(firestore, 'users', userCredential.user.uid, 'profile', userCredential.user.uid);
-        const profileData = {
-          id: userCredential.user.uid,
-          firstName: firstName,
-          lastName: lastName,
-          email: email,
-          signupDate: new Date().toISOString(),
-          points: 0,
-        };
-        setDocumentNonBlocking(profileRef, profileData, { merge: false });
-        await seedAchievements();
+      const supabase = createClient();
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            full_name: fullName,
+          },
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
+        },
+      });
+
+      if (signUpError) {
+        setError(
+          signUpError.message ||
+            'An unexpected error occurred during signup. Please try again.'
+        );
+        return;
       }
 
-    } catch (error: any) {
-      if (error.code === 'auth/email-already-in-use') {
-        setError('This email is already in use. Please log in or use a different email.');
-      } else {
-        setError('An unexpected error occurred during signup. Please try again.');
-        console.error('Error signing up with email:', error);
+      if (data.session) {
+        router.replace('/dashboard');
+        router.refresh();
+        return;
       }
+
+      setConfirmationMessage(
+        `Account created! Please check ${email} to confirm your email before signing in.`
+      );
+    } catch {
+      setError('An unexpected error occurred during signup. Please try again.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleGoogleSignIn = async () => {
+    if (!supabaseReady) {
+      setError('Supabase is not configured yet. Add real keys to .env.local to sign up.');
+      return;
+    }
+    setError(null);
+    setIsGoogleLoading(true);
     try {
-      const userCredential = await initiateGoogleSignIn(auth);
-      if (userCredential?.user && firestore) {
-        const profileRef = doc(firestore, 'users', userCredential.user.uid, 'profile', userCredential.user.uid);
-        const [firstName, ...lastNameParts] = userCredential.user.displayName?.split(' ') || ['', ''];
-        const lastName = lastNameParts.join(' ');
-        const profileData = {
-          id: userCredential.user.uid,
-          firstName: firstName,
-          lastName: lastName,
-          email: userCredential.user.email,
-          signupDate: new Date().toISOString(),
-          points: 0,
-        };
-         setDocumentNonBlocking(profileRef, profileData, { merge: true });
-         await seedAchievements();
+      const supabase = createClient();
+      const { error: oauthError } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
+        },
+      });
+      if (oauthError) {
+        setError(oauthError.message || 'Google sign-up failed.');
+        setIsGoogleLoading(false);
       }
-    } catch(error) {
-       // Error is already logged in the initiateGoogleSignIn function,
-       // and popup-closed-by-user is ignored.
+    } catch {
+      setError('Could not start Google sign-up.');
+      setIsGoogleLoading(false);
     }
   };
-  
-  if (isUserLoading || user) {
+
+  if (isCheckingSession) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
-        <p>Loading...</p>
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
   }
 
-
   return (
-    <div className="flex min-h-screen items-center justify-center bg-transparent">
+    <div className="flex min-h-screen items-center justify-center bg-transparent p-4">
       <Card className="w-full max-w-md">
         <form onSubmit={handleEmailSignup}>
           <CardHeader className="space-y-1 text-center">
             <div className="inline-flex items-center justify-center gap-2">
-              <Image src="/favicon.ico" alt="FinSaathi Logo" width={32} height={32} />
+              <Image
+                src="/favicon.ico"
+                alt="FinSaathi Logo"
+                width={32}
+                height={32}
+              />
               <CardTitle className="text-3xl">FinSaathi</CardTitle>
             </div>
             <CardDescription>
@@ -144,21 +187,30 @@ export default function SignupPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-             {error && (
-                <Alert variant="destructive">
-                    <AlertTriangle className="h-4 w-4" />
-                    <AlertDescription>
-                        {error}
-                    </AlertDescription>
-                </Alert>
+            {error && (
+              <Alert variant="destructive">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
             )}
-             <Button
+            {confirmationMessage && (
+              <Alert className="border-emerald-500/50 text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="h-4 w-4" />
+                <AlertDescription>{confirmationMessage}</AlertDescription>
+              </Alert>
+            )}
+            <Button
               variant="outline"
               className="w-full"
               type="button"
+              disabled={isGoogleLoading || isSubmitting}
               onClick={handleGoogleSignIn}
             >
-              <Chrome className="mr-2 h-4 w-4" />
+              {isGoogleLoading ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Chrome className="mr-2 h-4 w-4" />
+              )}
               Sign up with Google
             </Button>
             <div className="relative">
@@ -177,7 +229,7 @@ export default function SignupPage() {
                 <Input
                   id="firstName"
                   name="firstName"
-                  placeholder="John"
+                  placeholder="Sarthak"
                   required
                 />
               </div>
@@ -186,7 +238,7 @@ export default function SignupPage() {
                 <Input
                   id="lastName"
                   name="lastName"
-                  placeholder="Doe"
+                  placeholder="Shahane"
                   required
                 />
               </div>
@@ -204,11 +256,25 @@ export default function SignupPage() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" name="password" required onChange={() => setError(null)} />
+              <Input
+                id="password"
+                type="password"
+                name="password"
+                minLength={6}
+                required
+                onChange={() => setError(null)}
+              />
             </div>
           </CardContent>
           <CardFooter className="flex flex-col gap-4">
-            <Button className="w-full" type="submit">
+            <Button
+              className="w-full"
+              type="submit"
+              disabled={isSubmitting || isGoogleLoading}
+            >
+              {isSubmitting && (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              )}
               Sign up
             </Button>
             <div className="text-center text-sm">
