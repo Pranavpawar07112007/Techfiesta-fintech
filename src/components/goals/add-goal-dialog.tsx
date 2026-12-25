@@ -17,8 +17,8 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2 } from 'lucide-react';
-import { useUser, useFirestore, addDocumentNonBlocking } from '@/firebase';
-import { collection } from 'firebase/firestore';
+import { useUser, useFirestore, addDocumentNonBlocking } from '@/lib/local';
+import { collection } from '@/lib/local';
 import { checkAndAwardAchievementsAction } from '@/app/achievements/actions';
 import { useToast } from '@/hooks/use-toast';
 

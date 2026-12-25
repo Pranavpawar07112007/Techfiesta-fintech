@@ -2,9 +2,9 @@
 'use client';
 
 import { useEffect, useState, useMemo } from 'react';
-import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/lib/local';
 import { useRouter } from 'next/navigation';
-import { collection, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from '@/lib/local';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getAnalyticsData, type AnalyticsData } from './actions';
 import { CategoryBreakdownChart } from '@/components/analytics/category-breakdown-chart';

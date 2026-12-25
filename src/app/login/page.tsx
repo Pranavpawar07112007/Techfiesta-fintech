@@ -11,11 +11,10 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Chrome, AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import Link from 'next/link';
-import { initiateEmailSignIn, useAuth, initiateGoogleSignIn, useUser } from '@/firebase';
+import { initiateEmailSignIn, useAuth, useUser } from '@/lib/local';
 import { FormEventHandler, useEffect, useState } from 'react';
-import { Separator } from '@/components/ui/separator';
 import { useRouter } from 'next/navigation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ForgotPasswordDialog } from '@/components/forgot-password-dialog';
@@ -53,15 +52,6 @@ export default function LoginPage() {
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    try {
-      await initiateGoogleSignIn(auth);
-    } catch(error) {
-       // Error is already logged in the initiateGoogleSignIn function,
-       // and popup-closed-by-user is ignored.
-    }
-  };
-
   if (isUserLoading || user) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
@@ -93,25 +83,6 @@ export default function LoginPage() {
                     </AlertDescription>
                 </Alert>
             )}
-            <Button
-              variant="outline"
-              className="w-full"
-              type="button"
-              onClick={handleGoogleSignIn}
-            >
-              <Chrome className="mr-2 h-4 w-4" />
-              Login with Google
-            </Button>
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-card px-2 text-muted-foreground">
-                  Or continue with
-                </span>
-              </div>
-            </div>
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
               <Input

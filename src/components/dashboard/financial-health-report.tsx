@@ -16,7 +16,7 @@ import {
   type FinancialOverviewInput,
   type FinancialOverviewOutput,
 } from '@/ai/flows/generate-financial-overview';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import { Lightbulb, Info, TrendingUp, Target, ShieldCheck, AlertTriangle, HelpCircle, RefreshCw, PieChart, Briefcase, Banknote, Loader2, Sparkles } from 'lucide-react';
 import {
   Popover,
@@ -24,8 +24,8 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Button } from '../ui/button';
-import { useUser, useFirestore, useCollection, useMemoFirebase, useDoc } from '@/firebase';
-import { collection, query, doc } from 'firebase/firestore';
+import { useUser, useFirestore, useCollection, useMemoFirebase, useDoc } from '@/lib/local';
+import { collection, query, doc } from '@/lib/local';
 import { getMonth, getYear, parseISO, startOfMonth, endOfMonth } from 'date-fns';
 import { getMarketNews, type MarketNewsItem } from '@/services/finnhub';
 

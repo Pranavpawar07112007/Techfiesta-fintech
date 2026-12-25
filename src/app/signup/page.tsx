@@ -11,12 +11,18 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Chrome, AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import Link from 'next/link';
-import { initiateEmailSignUp, useAuth, useFirestore, initiateGoogleSignIn, useUser, setDocumentNonBlocking } from '@/firebase';
+import {
+  initiateEmailSignUp,
+  useAuth,
+  useFirestore,
+  useUser,
+  setDocumentNonBlocking,
+  doc,
+} from '@/lib/local';
 import { FormEventHandler, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { doc, collection, getDocs, writeBatch } from 'firebase/firestore';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import Image from 'next/image';
 
@@ -35,32 +41,6 @@ export default function SignupPage() {
     }
   }, [user, isUserLoading, router]);
 
-  const seedAchievements = async () => {
-    if (!firestore) return;
-    const achievementsRef = collection(firestore, 'achievements');
-    const snapshot = await getDocs(achievementsRef);
-    if (snapshot.empty) {
-      const batch = writeBatch(firestore);
-      
-      const achievements = [
-        { id: 'first-transaction', name: 'First Transaction', description: 'Record your first income or expense.', points: 10, icon: 'DollarSign' },
-        { id: 'budget-setter', name: 'Budget Setter', description: 'Create your first monthly budget.', points: 20, icon: 'Target' },
-        { id: 'goal-getter', name: 'Goal Getter', description: 'Create your first savings goal.', points: 20, icon: 'Flag' },
-        { id: 'investment-starter', name: 'Investment Starter', description: 'Add your first investment to your portfolio.', points: 30, icon: 'TrendingUp' },
-        { id: 'savvy-saver', name: 'Savvy Saver', description: 'Add funds to a savings goal for the first time.', points: 15, icon: 'PiggyBank' },
-        { id: 'budget-champion', name: 'Budget Champion', description: 'Stay within your budget for a full month.', points: 50, icon: 'Trophy' }
-      ];
-
-      achievements.forEach(ach => {
-        const ref = doc(firestore, 'achievements', ach.id);
-        batch.set(ref, ach);
-      });
-      
-      await batch.commit();
-    }
-  };
-
-
   const handleEmailSignup: FormEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault();
     setError(null);
@@ -71,8 +51,9 @@ export default function SignupPage() {
     const lastName = (target.elements.namedItem('lastName') as HTMLInputElement).value;
 
     try {
-      const userCredential = await initiateEmailSignUp(auth, email, password);
-      
+      const displayName = `${firstName} ${lastName}`.trim();
+      const userCredential = await initiateEmailSignUp(auth, email, password, displayName);
+
       if (userCredential?.user) {
         const profileRef = doc(firestore, 'users', userCredential.user.uid, 'profile', userCredential.user.uid);
         const profileData = {
@@ -84,9 +65,7 @@ export default function SignupPage() {
           points: 0,
         };
         setDocumentNonBlocking(profileRef, profileData, { merge: false });
-        await seedAchievements();
       }
-
     } catch (error: any) {
       if (error.code === 'auth/email-already-in-use') {
         setError('This email is already in use. Please log in or use a different email.');
@@ -94,30 +73,6 @@ export default function SignupPage() {
         setError('An unexpected error occurred during signup. Please try again.');
         console.error('Error signing up with email:', error);
       }
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    try {
-      const userCredential = await initiateGoogleSignIn(auth);
-      if (userCredential?.user && firestore) {
-        const profileRef = doc(firestore, 'users', userCredential.user.uid, 'profile', userCredential.user.uid);
-        const [firstName, ...lastNameParts] = userCredential.user.displayName?.split(' ') || ['', ''];
-        const lastName = lastNameParts.join(' ');
-        const profileData = {
-          id: userCredential.user.uid,
-          firstName: firstName,
-          lastName: lastName,
-          email: userCredential.user.email,
-          signupDate: new Date().toISOString(),
-          points: 0,
-        };
-         setDocumentNonBlocking(profileRef, profileData, { merge: true });
-         await seedAchievements();
-      }
-    } catch(error) {
-       // Error is already logged in the initiateGoogleSignIn function,
-       // and popup-closed-by-user is ignored.
     }
   };
   
@@ -152,25 +107,6 @@ export default function SignupPage() {
                     </AlertDescription>
                 </Alert>
             )}
-             <Button
-              variant="outline"
-              className="w-full"
-              type="button"
-              onClick={handleGoogleSignIn}
-            >
-              <Chrome className="mr-2 h-4 w-4" />
-              Sign up with Google
-            </Button>
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-card px-2 text-muted-foreground">
-                  Or continue with
-                </span>
-              </div>
-            </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="firstName">First Name</Label>

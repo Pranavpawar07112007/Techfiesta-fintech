@@ -21,8 +21,8 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-} from '@/firebase';
-import { collection, query, orderBy, writeBatch, doc } from 'firebase/firestore';
+} from '@/lib/local';
+import { collection, query, orderBy, writeBatch, doc } from '@/lib/local';
 import {
   Card,
   CardContent,
@@ -33,7 +33,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { DeleteTransactionDialog } from '@/components/dashboard/delete-transaction-dialog';
 import { EditTransactionDialog } from '@/components/transactions/edit-transaction-dialog';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import {
   Select,
   SelectContent,

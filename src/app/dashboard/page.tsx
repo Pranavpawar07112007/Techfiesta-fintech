@@ -1,10 +1,10 @@
 
 'use client';
-import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/lib/local';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { collection, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from '@/lib/local';
 import { FinancialHealthReport } from '@/components/dashboard/financial-health-report';
 import { SummaryCards } from '@/components/dashboard/summary-cards';
 import RecentTransactions from '@/components/dashboard/recent-transactions';

@@ -11,8 +11,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { useUser, useFirestore, deleteDocumentNonBlocking } from '@/firebase';
-import { doc } from 'firebase/firestore';
+import { useUser, useFirestore, deleteDocumentNonBlocking } from '@/lib/local';
+import { doc } from '@/lib/local';
 
 interface DeleteInvestmentDialogProps {
   isOpen: boolean;

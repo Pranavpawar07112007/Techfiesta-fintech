@@ -6,8 +6,6 @@ import {
   type FinancialAdviceInput,
 } from '@/ai/flows/financial-advice-flow';
 import { z } from 'zod';
-import { getFirebaseApp } from '@/firebase/server-app';
-import { collection, addDoc } from 'firebase/firestore';
 
 
 const formSchema = z.object({

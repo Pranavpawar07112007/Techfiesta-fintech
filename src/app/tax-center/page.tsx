@@ -18,8 +18,8 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-} from '@/firebase';
-import { collection, query, orderBy } from 'firebase/firestore';
+} from '@/lib/local';
+import { collection, query, orderBy } from '@/lib/local';
 import {
   Card,
   CardContent,

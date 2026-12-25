@@ -20,8 +20,8 @@ import {
   useAuth,
   setDocumentNonBlocking,
   updateDocumentNonBlocking,
-} from '@/firebase';
-import { doc } from 'firebase/firestore';
+  doc,
+} from '@/lib/local';
 import { useRouter } from 'next/navigation';
 import Header from '@/components/header';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -30,7 +30,6 @@ import { useToast } from '@/hooks/use-toast';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { updateProfile } from 'firebase/auth';
 
 export default function SettingsPage() {
   const { user, isUserLoading } = useUser();
@@ -96,26 +95,17 @@ export default function SettingsPage() {
     setIsPending(true);
 
     try {
-      // Data for Firebase Auth Profile update
-      const authUpdateData: { displayName?: string } = {
-        displayName: `${firstName} ${lastName}`,
-      };
-
-      // Data for Firestore Profile document update
+      // Data for Local Profile document update
       const firestoreUpdateData: { [key: string]: any } = {
         firstName,
         lastName,
       };
 
-      // Only add photoURL to Firestore, not Firebase Auth
       if (photoDataUri) {
         firestoreUpdateData.photoURL = photoDataUri;
       }
-      
-      // Update Firebase Auth user (displayName only)
-      await updateProfile(auth.currentUser, authUpdateData);
 
-      // Update Firestore profile (including photoURL)
+      // Update local profile (including photoURL)
       setDocumentNonBlocking(userProfileRef!, firestoreUpdateData, { merge: true });
 
       toast({
@@ -148,7 +138,6 @@ export default function SettingsPage() {
     }
     setIsDeleting(true);
     try {
-        await updateProfile(auth.currentUser, { photoURL: null });
         updateDocumentNonBlocking(userProfileRef, { photoURL: null });
 
         toast({

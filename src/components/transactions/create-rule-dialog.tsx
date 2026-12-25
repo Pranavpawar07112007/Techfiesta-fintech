@@ -14,9 +14,9 @@ import { useToast } from '@/hooks/use-toast';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { AlertTriangle, Loader2, Sparkles } from 'lucide-react';
 import { extractKeywordFromDescriptions } from '@/ai/flows/extract-keyword-flow';
-import { useUser, useFirestore, setDocumentNonBlocking } from '@/firebase';
-import { doc, Timestamp } from 'firebase/firestore';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import { useUser, useFirestore, setDocumentNonBlocking } from '@/lib/local';
+import { doc, Timestamp } from '@/lib/local';
+import type { WithId } from '@/lib/local';
 import type { Transaction } from '@/app/transactions/page';
 
 interface CreateRuleDialogProps {

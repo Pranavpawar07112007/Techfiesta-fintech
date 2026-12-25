@@ -14,7 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import { Progress } from '../ui/progress';
 import { getMonth, getYear, parseISO } from 'date-fns';
 

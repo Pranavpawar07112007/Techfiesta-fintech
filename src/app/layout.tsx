@@ -2,7 +2,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { Toaster } from '@/components/ui/toaster';
-import { FirebaseClientProvider } from '@/firebase';
+import { LocalProvider } from '@/lib/local';
 import { ThemeProvider } from '@/components/theme-provider';
 import { PageTransition } from '@/components/page-transition';
 import { AppLayout } from '@/components/app-layout';
@@ -29,7 +29,6 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <meta name="google-site-verification" content="CNdBodxAAPeBe5ExemyFQNf-XYfsFWpd9nxiP67WFj0" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"
@@ -58,14 +57,14 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-            <FirebaseClientProvider>
+            <LocalProvider>
               <AppLayout>
                 <main className="flex-1 overflow-x-hidden">
                   <PageTransition>{children}</PageTransition>
                 </main>
               </AppLayout>
               <Toaster />
-            </FirebaseClientProvider>
+            </LocalProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -17,12 +17,12 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2 } from 'lucide-react';
-import { useUser, useFirestore, addDocumentNonBlocking } from '@/firebase';
-import { doc, increment, writeBatch, collection } from 'firebase/firestore';
+import { useUser, useFirestore, addDocumentNonBlocking } from '@/lib/local';
+import { doc, increment, writeBatch, collection } from '@/lib/local';
 import { checkAndAwardAchievementsAction } from '@/app/achievements/actions';
 import { useToast } from '@/hooks/use-toast';
 import type { Account } from '@/app/accounts/page';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { format } from 'date-fns';
 

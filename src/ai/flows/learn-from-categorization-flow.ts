@@ -7,10 +7,7 @@
  */
 
 import { z } from 'genkit';
-import { getFirebaseApp } from '@/firebase/server-app';
-import { Timestamp } from 'firebase-admin/firestore';
-
-const { firestore } = getFirebaseApp();
+import { mutateDb, setDocInDb } from '@/lib/local-db';
 
 const LearnCategorizationInputSchema = z.object({
   userId: z.string().describe('The ID of the user.'),
@@ -47,18 +44,21 @@ export async function learnFromCategorization(
 
   const preferenceId = `pref_${hash}`;
 
-  const preferenceRef = firestore.doc(
-    `users/${userId}/userCategoryPreferences/${preferenceId}`
-  );
-
   try {
-    await preferenceRef.set({
-      id: preferenceId,
-      userId,
-      description,
-      category,
-      lastUsed: Timestamp.now(),
-    }, { merge: true }); // Use merge:true to create or update
+    await mutateDb((db) => {
+      setDocInDb(
+        db,
+        `users/${userId}/userCategoryPreferences/${preferenceId}`,
+        {
+          id: preferenceId,
+          userId,
+          description,
+          category,
+          lastUsed: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    });
   } catch (error) {
     console.error(`Error in learnFromCategorization for user ${userId}:`, error);
     // We don't re-throw here because this is a background "learning" task.

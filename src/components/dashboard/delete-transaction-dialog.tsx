@@ -11,9 +11,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { useUser, useFirestore } from '@/firebase';
-import { doc, writeBatch, increment } from 'firebase/firestore';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import { useUser, useFirestore } from '@/lib/local';
+import { doc, writeBatch, increment } from '@/lib/local';
+import type { WithId } from '@/lib/local';
 import type { Transaction } from '@/app/transactions/page';
 
 

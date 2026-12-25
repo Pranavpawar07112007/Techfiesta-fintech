@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/table';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useMemo } from 'react';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import type { Debt } from '@/app/debts/page';
 import {
   calculateAmortizationSchedule,

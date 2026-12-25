@@ -20,10 +20,10 @@ import {
   useCollection,
   useMemoFirebase,
   useDoc,
-} from '@/firebase';
+} from '@/lib/local';
 import { useRouter } from 'next/navigation';
 import { Skeleton } from '@/components/ui/skeleton';
-import { collection, query, limit, orderBy, doc } from 'firebase/firestore';
+import { collection, query, limit, orderBy, doc } from '@/lib/local';
 import type { Transaction, Budget, Goal } from '@/app/page';
 import type { Account } from '@/app/accounts/page';
 import type { Investment } from '@/app/investments/page';

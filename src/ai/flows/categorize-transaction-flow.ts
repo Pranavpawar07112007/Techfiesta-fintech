@@ -9,7 +9,7 @@
 
 import { ai } from '@/ai/genkit';
 import { z } from 'genkit';
-import { getFirebaseApp } from '@/firebase/server-app';
+import { queryCollectionFromDb, readDb } from '@/lib/local-db';
 
 // --- Type Definitions ---
 interface UserCategoryPreference {
@@ -21,8 +21,6 @@ interface CategorizationRule {
   keyword: string;
   category: string;
 }
-
-const { firestore } = getFirebaseApp();
 
 const CategorizeTransactionInputSchema = z.object({
   description: z.string().describe('The description of the transaction.'),
@@ -60,9 +58,10 @@ export type CategorizeTransactionOutput = z.infer<
 
 async function getUserPreferences(userId: string): Promise<UserCategoryPreference[]> {
     try {
-        const snapshot = await firestore.collection(`users/${userId}/userCategoryPreferences`).limit(50).get();
-        if (snapshot.empty) return [];
-        return snapshot.docs.map(doc => doc.data() as UserCategoryPreference);
+        const db = await readDb();
+        return queryCollectionFromDb(db, `users/${userId}/userCategoryPreferences`, [
+          { type: 'limit', limitCount: 50 },
+        ]) as unknown as UserCategoryPreference[];
     } catch (error) {
         console.error("Error fetching user preferences:", error);
         return [];
@@ -71,9 +70,8 @@ async function getUserPreferences(userId: string): Promise<UserCategoryPreferenc
 
 async function getUserRules(userId: string): Promise<CategorizationRule[]> {
     try {
-        const snapshot = await firestore.collection(`users/${userId}/categorizationRules`).get();
-        if (snapshot.empty) return [];
-        return snapshot.docs.map(doc => doc.data() as CategorizationRule);
+        const db = await readDb();
+        return queryCollectionFromDb(db, `users/${userId}/categorizationRules`) as unknown as CategorizationRule[];
     } catch (error) {
         console.error("Error fetching user rules:", error);
         return [];

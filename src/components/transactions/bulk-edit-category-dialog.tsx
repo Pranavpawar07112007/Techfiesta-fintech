@@ -15,9 +15,9 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2, Check, ChevronsUpDown } from 'lucide-react';
-import { useUser, useFirestore } from '@/firebase';
-import { doc, writeBatch } from 'firebase/firestore';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import { useUser, useFirestore } from '@/lib/local';
+import { doc, writeBatch } from '@/lib/local';
+import type { WithId } from '@/lib/local';
 import type { Transaction } from '@/app/transactions/page';
 import { learnFromCategorization } from '@/ai/flows/learn-from-categorization-flow';
 import {

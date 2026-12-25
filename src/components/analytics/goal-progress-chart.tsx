@@ -3,7 +3,7 @@
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { Skeleton } from '../ui/skeleton';
 import type { Goal } from '@/app/page';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 
 interface GoalProgressChartProps {
     data: WithId<Goal>[];
