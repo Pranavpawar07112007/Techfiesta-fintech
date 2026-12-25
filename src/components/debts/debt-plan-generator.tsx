@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Button } from '@/components/ui/button';
 import { Loader2, Sparkles, AlertTriangle, RefreshCw } from 'lucide-react';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import type { Debt } from '@/app/debts/page';
 import { DebtPlanDisplay } from './debt-plan-display';
 import { Skeleton } from '../ui/skeleton';

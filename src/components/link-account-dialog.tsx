@@ -16,9 +16,9 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2 } from 'lucide-react';
-import { useUser, useFirestore } from '@/firebase';
-import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
-import { collection } from 'firebase/firestore';
+import { useUser, useFirestore } from '@/lib/local';
+import { addDocumentNonBlocking } from '@/lib/local';
+import { collection } from '@/lib/local';
 
 const accountSchema = z.object({
   name: z.string().min(1, 'Account name is required'),

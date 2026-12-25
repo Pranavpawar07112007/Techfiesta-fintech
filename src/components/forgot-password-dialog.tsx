@@ -16,12 +16,12 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2, AlertTriangle, CheckCircle } from 'lucide-react';
-import { useAuth } from '@/firebase';
-import { sendPasswordResetEmail } from 'firebase/auth';
+import { resetLocalPassword } from '@/lib/local';
 import { Alert, AlertDescription } from './ui/alert';
 
 const forgotPasswordSchema = z.object({
   email: z.string().email('Please enter a valid email address.'),
+  newPassword: z.string().min(6, 'Password must be at least 6 characters.'),
 });
 
 type ForgotPasswordFormData = z.infer<typeof forgotPasswordSchema>;
@@ -48,20 +48,17 @@ export function ForgotPasswordDialog({
     error?: string | null;
     success?: string | null;
   }>({});
-  const auth = useAuth();
 
   const onSubmit = async (data: ForgotPasswordFormData) => {
     setFormState({});
     try {
-      await sendPasswordResetEmail(auth, data.email);
+      await resetLocalPassword(data.email, data.newPassword);
       setFormState({
-        success: `If an account exists for ${data.email}, a password reset link has been sent.`,
+        success: `Password for ${data.email} has been reset. You can now log in with your new password.`,
       });
     } catch (error: any) {
-      console.error('Password reset error:', error);
-      // We show a generic success message even for errors to prevent email enumeration
       setFormState({
-        success: `If an account exists for ${data.email}, a password reset link has been sent.`,
+        error: error.message || 'Could not reset password.',
       });
     }
   };
@@ -80,8 +77,7 @@ export function ForgotPasswordDialog({
         <DialogHeader>
           <DialogTitle>Reset Your Password</DialogTitle>
           <DialogDescription>
-            Enter your email address and we'll send you a link to reset your
-            password.
+            Enter your email address and a new password to reset your local account password.
           </DialogDescription>
         </DialogHeader>
         {formState.success ? (
@@ -113,6 +109,26 @@ export function ForgotPasswordDialog({
               </div>
             </div>
 
+            <div className="grid grid-cols-4 items-center gap-4">
+              <Label htmlFor="newPassword" className="text-right">
+                New Password
+              </Label>
+              <div className="col-span-3">
+                <Input
+                  id="newPassword"
+                  type="password"
+                  {...register('newPassword')}
+                  className={errors.newPassword ? 'border-destructive' : ''}
+                  placeholder="••••••••"
+                />
+                {errors.newPassword && (
+                  <p className="text-destructive text-sm mt-1">
+                    {errors.newPassword.message}
+                  </p>
+                )}
+              </div>
+            </div>
+
             {formState.error && (
               <Alert variant="destructive">
                 <AlertTriangle className="h-4 w-4" />
@@ -132,7 +148,7 @@ export function ForgotPasswordDialog({
                 {isSubmitting && (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 )}
-                Send Reset Link
+                Reset Password
               </Button>
             </DialogFooter>
           </form>

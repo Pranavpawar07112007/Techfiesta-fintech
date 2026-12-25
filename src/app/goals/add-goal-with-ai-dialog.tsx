@@ -17,10 +17,10 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2, Sparkles } from 'lucide-react';
-import { useUser, useFirestore, addDocumentNonBlocking } from '@/firebase';
+import { useUser, useFirestore, addDocumentNonBlocking } from '@/lib/local';
 import { useToast } from '@/hooks/use-toast';
 import { getGoalDetailsFromAiAction } from '@/app/goals/actions';
-import { collection } from 'firebase/firestore';
+import { collection } from '@/lib/local';
 import { checkAndAwardAchievementsAction } from '@/app/achievements/actions';
 
 const goalSchema = z.object({

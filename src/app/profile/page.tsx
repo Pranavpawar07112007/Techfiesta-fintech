@@ -1,8 +1,8 @@
 
 'use client';
 
-import { useUser, useAuth, useFirestore, useDoc, useMemoFirebase } from '@/firebase';
-import { doc } from 'firebase/firestore';
+import { useUser, useAuth, useFirestore, useDoc, useMemoFirebase } from '@/lib/local';
+import { doc } from '@/lib/local';
 import {
   Card,
   CardContent,

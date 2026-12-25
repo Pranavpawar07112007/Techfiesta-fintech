@@ -8,7 +8,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import {
   detectSubscriptions,
   type DetectSubscriptionsOutput,

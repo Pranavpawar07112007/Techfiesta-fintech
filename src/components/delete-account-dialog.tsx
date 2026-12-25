@@ -10,13 +10,21 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { useUser, useFirestore } from '@/firebase';
+import {
+  useUser,
+  useFirestore,
+  collection,
+  doc,
+  getDocs,
+  query,
+  where,
+  writeBatch,
+  type WithId,
+} from '@/lib/local';
 import { useToast } from '@/hooks/use-toast';
 import { useState } from 'react';
-import type { WithId } from '@/firebase/firestore/use-collection';
 import type { Account } from '@/app/accounts/page';
 import { Loader2 } from 'lucide-react';
-import { collection, doc, getDocs, query, where, writeBatch } from 'firebase/firestore';
 
 
 interface DeleteAccountDialogProps {

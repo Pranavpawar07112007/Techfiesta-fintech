@@ -2,7 +2,7 @@
 'use server';
 
 import { z } from 'zod';
-import { getFirebaseApp } from '@/firebase/server-app';
+import { queryCollectionFromDb, readDb } from '@/lib/local-db';
 import { parseISO, getMonth, getYear } from 'date-fns';
 import {
   awardAchievement as awardAchievementFlow,
@@ -27,22 +27,14 @@ export async function getMonthlyAchievements(
   input: GetMonthlyAchievementsInput
 ): Promise<GetMonthlyAchievementsOutput> {
   const { userId } = input;
-  const { firestore } = getFirebaseApp();
 
   try {
-    const allAchievementsSnapshot = await firestore
-      .collection('achievements')
-      .get();
-    const allAchievements = allAchievementsSnapshot.docs.map(
-      (doc) => ({ id: doc.id, ...doc.data() } as Achievement)
-    );
-
-    const userAchievementsSnapshot = await firestore
-      .collection(`users/${userId}/achievements`)
-      .get();
-    const userAchievements = userAchievementsSnapshot.docs.map(
-      (doc) => doc.data() as UserAchievement
-    );
+    const db = await readDb();
+    const allAchievements = queryCollectionFromDb(db, 'achievements') as unknown as Achievement[];
+    const userAchievements = queryCollectionFromDb(
+      db,
+      `users/${userId}/achievements`
+    ) as unknown as UserAchievement[];
     const userAchievementIds = new Set(userAchievements.map(ua => ua.achievementId));
 
     const now = new Date();

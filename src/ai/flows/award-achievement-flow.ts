@@ -9,11 +9,14 @@
  */
 
 import { z } from 'genkit';
-import { getFirebaseApp } from '@/firebase/server-app';
-import { FieldValue } from 'firebase-admin/firestore';
-
-// Initialize server-side Firebase
-const { firestore } = getFirebaseApp();
+import {
+  addDocInDb,
+  getDocFromDb,
+  mutateDb,
+  queryCollectionFromDb,
+  readDb,
+  updateDocInDb,
+} from '@/lib/local-db';
 
 const AwardAchievementInputSchema = z.object({
   userId: z.string().describe('The ID of the user to award the achievement to.'),
@@ -45,50 +48,33 @@ export async function awardAchievement(
 ): Promise<AwardAchievementOutput> {
   const { userId, achievementId } = input;
   try {
-    // 1. Check if the user already has this achievement
-    const userAchievementsCol = firestore.collection(
-      `users/${userId}/achievements`
-    );
-    const q = userAchievementsCol.where('achievementId', '==', achievementId);
-    const querySnapshot = await q.get();
+    const db = await readDb();
+    const existing = queryCollectionFromDb(db, `users/${userId}/achievements`, [
+      { type: 'where', field: 'achievementId', op: '==', value: achievementId },
+    ]);
 
-    if (!querySnapshot.empty) {
-      // User already has this achievement
+    if (existing.length > 0) {
       return { awarded: false };
     }
 
-    // 2. Get the achievement details (for points)
-    const achievementRef = firestore.doc(`achievements/${achievementId}`);
-    const achievementSnap = await achievementRef.get();
-
-    if (!achievementSnap.exists) {
+    const achievementSnap = getDocFromDb(db, `achievements/${achievementId}`);
+    if (!achievementSnap.exists || !achievementSnap.data) {
       console.warn(`Achievement with ID "${achievementId}" not found.`);
-      // If the achievement doesn't exist, we can't award it.
       return { awarded: false };
     }
-    const achievementData = achievementSnap.data();
-    const pointsToAward = achievementData?.points || 0;
+    const pointsToAward =
+      typeof achievementSnap.data.points === 'number' ? achievementSnap.data.points : 0;
 
-    // 3. Perform a batch write to award the achievement and update points
-    const batch = firestore.batch();
-
-    // Create the new UserAchievement document
-    const newUserAchievementRef = userAchievementsCol.doc();
-    batch.set(newUserAchievementRef, {
-      id: newUserAchievementRef.id,
-      userId,
-      achievementId,
-      dateEarned: new Date().toISOString(),
+    await mutateDb((draft) => {
+      addDocInDb(draft, `users/${userId}/achievements`, {
+        userId,
+        achievementId,
+        dateEarned: new Date().toISOString(),
+      });
+      updateDocInDb(draft, `users/${userId}/profile/${userId}`, {
+        points: { __op: 'increment', value: pointsToAward },
+      });
     });
-
-    // Update the user's total points
-    const userProfileRef = firestore.doc(`users/${userId}/profile/${userId}`);
-    batch.update(userProfileRef, {
-      points: FieldValue.increment(pointsToAward),
-    });
-
-    // Commit the batch
-    await batch.commit();
 
     return { awarded: true };
   } catch (error) {

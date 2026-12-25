@@ -16,7 +16,7 @@ import {
   importFromImageAction,
   importFromPdfAction,
 } from '@/app/transactions/actions';
-import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/lib/local';
 import { useToast } from '@/hooks/use-toast';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { AlertTriangle, Check, Loader2, Upload, Sparkles, FileCheck, Info, Image as ImageIcon, FileText, Landmark, ShieldAlert, Pencil } from 'lucide-react';
@@ -29,13 +29,13 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { ScrollArea } from '../ui/scroll-area';
-import { collection, writeBatch, doc, query, orderBy, increment, addDoc } from 'firebase/firestore';
+import { collection, writeBatch, doc, query, orderBy, increment, addDoc } from '@/lib/local';
 import type { Transaction } from '@/app/transactions/page';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import Image from 'next/image';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import type { Account } from '@/app/accounts/page';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import { Label } from '../ui/label';
 import { EditParsedTransactionDialog } from './edit-parsed-transaction-dialog';
 

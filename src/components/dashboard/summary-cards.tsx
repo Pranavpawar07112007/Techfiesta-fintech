@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { TrendingUp, TrendingDown, Wallet, Scale } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import { getMonth, getYear, parseISO } from 'date-fns';
 
 interface SummaryCardsProps {

@@ -14,15 +14,15 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-} from '@/firebase';
-import { collection, query } from 'firebase/firestore';
+} from '@/lib/local';
+import { collection, query } from '@/lib/local';
 import { Wallet, PiggyBank, TrendingUp, Landmark, PlusCircle, Trash2, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { LinkAccountDialog } from '@/components/link-account-dialog';
 import { DeleteAccountDialog } from '@/components/delete-account-dialog';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import { EditAccountDialog } from '@/components/accounts/edit-account-dialog';
 import { AnimatedSection } from '@/components/animated-section';
 

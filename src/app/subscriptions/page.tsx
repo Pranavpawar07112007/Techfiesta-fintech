@@ -7,9 +7,9 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-} from '@/firebase';
+} from '@/lib/local';
 import { useRouter } from 'next/navigation';
-import { collection, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from '@/lib/local';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Card,

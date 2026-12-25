@@ -15,8 +15,8 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-} from '@/firebase';
-import { collection, query } from 'firebase/firestore';
+} from '@/lib/local';
+import { collection, query } from '@/lib/local';
 import { useMemo } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';

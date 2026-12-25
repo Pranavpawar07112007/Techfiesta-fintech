@@ -22,13 +22,13 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-} from '@/firebase';
-import { collection, query, orderBy, limit } from 'firebase/firestore';
+} from '@/lib/local';
+import { collection, query, orderBy, limit } from '@/lib/local';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '../ui/button';
 import Link from 'next/link';
 import { ArrowRight, ArrowRightLeft } from 'lucide-react';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 
 interface Transaction {
   description: string;

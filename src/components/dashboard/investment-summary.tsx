@@ -14,7 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ArrowRight, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 
 interface Investment {
   name: string;

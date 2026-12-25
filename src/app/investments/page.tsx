@@ -15,15 +15,15 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-} from '@/firebase';
-import { collection, query } from 'firebase/firestore';
+} from '@/lib/local';
+import { collection, query } from '@/lib/local';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { PlusCircle, Pencil, Trash2, TrendingUp, DollarSign, Bitcoin, LandmarkIcon, PiggyBank, ReceiptText, AreaChart, CircleDot, CalendarDays, Percent } from 'lucide-react';
 import { AddInvestmentDialog } from '@/components/investments/add-investment-dialog';
 import { EditInvestmentDialog } from '@/components/investments/edit-investment-dialog';
 import { DeleteInvestmentDialog } from '@/components/investments/delete-investment-dialog';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import { differenceInMonths, parse, isValid, differenceInYears } from 'date-fns';
 import { Progress } from '@/components/ui/progress';
 import { AnimatedSection } from '@/components/animated-section';

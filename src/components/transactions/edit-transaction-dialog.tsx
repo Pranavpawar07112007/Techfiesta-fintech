@@ -17,8 +17,8 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2 } from 'lucide-react';
-import { useUser, useFirestore, updateDocumentNonBlocking } from '@/firebase';
-import { doc, writeBatch, increment } from 'firebase/firestore';
+import { useUser, useFirestore, updateDocumentNonBlocking } from '@/lib/local';
+import { doc, writeBatch, increment } from '@/lib/local';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   Select,
@@ -27,7 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import type { Transaction } from '@/app/transactions/page';
 import type { Investment } from '@/app/investments/page';
 import type { Account } from '@/app/accounts/page';

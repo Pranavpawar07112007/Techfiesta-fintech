@@ -7,8 +7,8 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-} from '@/firebase';
-import { collection, query } from 'firebase/firestore';
+} from '@/lib/local';
+import { collection, query } from '@/lib/local';
 import {
   Card,
   CardContent,
@@ -33,7 +33,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { AddDebtDialog } from '@/components/debts/add-debt-dialog';
 import { EditDebtDialog } from '@/components/debts/edit-debt-dialog';
 import { DeleteDebtDialog } from '@/components/debts/delete-debt-dialog';
-import type { WithId } from '@/firebase/firestore/use-collection';
+import type { WithId } from '@/lib/local';
 import { DebtPlanGenerator } from '@/components/debts/debt-plan-generator';
 import { AmortizationScheduleDialog } from '@/components/debts/amortization-schedule-dialog';
 import { AnimatedSection } from '@/components/animated-section';

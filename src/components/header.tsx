@@ -44,9 +44,9 @@ import {
   useCollection,
   useMemoFirebase,
   useFirestore,
-} from '@/firebase';
+} from '@/lib/local';
 import { ThemeToggle } from './theme-toggle';
-import { collection, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from '@/lib/local';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import type { Transaction } from '@/app/transactions/page';
 import type { Budget } from '@/app/budgets/page';
