@@ -388,16 +388,11 @@ export default function Header() {
   };
 
   return (
-    <header
-      className={cn(
-        'sticky top-0 z-50 transition-all duration-300',
-        isScrolled ? 'top-0' : 'top-4'
-      )}
-    >
+    <header className="sticky top-0 z-50 border-b bg-background">
       <div
         className={cn(
-          'flex h-16 items-center gap-4 border bg-card/85 px-4 backdrop-blur-xl sm:px-6 transition-all duration-300',
-          isScrolled ? 'rounded-none' : 'mx-4 rounded-2xl shadow-sm'
+          'flex h-16 items-center gap-4 px-4 sm:px-6 transition-shadow',
+          isScrolled && 'shadow-sm'
         )}
       >
         <Sheet>
@@ -412,13 +407,13 @@ export default function Header() {
           </SheetContent>
         </Sheet>
 
-        <div className="hidden items-center gap-4 md:flex">
-          <span className="text-sm font-medium text-muted-foreground">
+        <div className="hidden shrink-0 items-center gap-4 md:flex">
+          <span className="whitespace-nowrap text-sm font-medium text-muted-foreground">
             {currentDate}
           </span>
         </div>
 
-        <div className="flex w-full items-center gap-4 md:ml-auto md:gap-2 lg:gap-4">
+        <div className="flex min-w-0 flex-1 items-center gap-4 md:ml-auto md:gap-2 lg:gap-4">
           {isUserLoading ? (
             <div className="ml-auto">
               <ThemeToggle />

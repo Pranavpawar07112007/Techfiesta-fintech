@@ -1,17 +1,9 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Chrome, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
+import { Chrome, AlertTriangle, CheckCircle2, Loader2, ShieldCheck, LineChart, Lock } from 'lucide-react';
 import Link from 'next/link';
 import { type FormEventHandler, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -28,7 +20,7 @@ export default function SignupPage() {
   const supabaseReady = isSupabaseConfigured();
   const [error, setError] = useState<string | null>(
     !supabaseReady
-      ? 'Supabase is not configured yet. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to .env.local (from Pranav/Durvesh) to enable signup.'
+      ? 'Supabase is not configured yet. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to .env.local to enable signup.'
       : null
   );
   const [confirmationMessage, setConfirmationMessage] = useState<string | null>(
@@ -114,7 +106,7 @@ export default function SignupPage() {
       if (signUpError) {
         setError(
           signUpError.message ||
-            'An unexpected error occurred during signup. Please try again.'
+          'An unexpected error occurred during signup. Please try again.'
         );
         return;
       }
@@ -169,24 +161,55 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-transparent p-4">
-      <Card className="w-full max-w-md">
-        <form onSubmit={handleEmailSignup}>
-          <CardHeader className="space-y-1 text-center">
-            <div className="inline-flex items-center justify-center gap-2">
-              <Image
-                src="/favicon.ico"
-                alt="FinSaathi Logo"
-                width={32}
-                height={32}
-              />
-              <CardTitle className="text-3xl">FinSaathi</CardTitle>
+    <div className="grid min-h-screen w-full lg:grid-cols-2">
+      <div
+        className="hidden lg:flex flex-col justify-between border-r border-zinc-800 bg-zinc-950 p-10 text-zinc-100"
+        style={{
+          backgroundImage:
+            'linear-gradient(to right, rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.035) 1px, transparent 1px)',
+          backgroundSize: '36px 36px',
+        }}
+      >
+        <div className="flex items-center gap-2.5 font-semibold tracking-tight">
+          <Image src="/finsaathi-mark.png" alt="FinSaathi Logo" width={30} height={30} className="object-contain" />
+          <span className="text-lg">FinSaathi</span>
+        </div>
+        <div className="space-y-6 max-w-md">
+          <h2 className="text-3xl font-semibold tracking-tight leading-tight">
+            Built for Indian UPI ledgers, recurring bills, and 60-day cash-flow clarity.
+          </h2>
+          <div className="space-y-4 text-sm text-zinc-400">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="h-4 w-4 mt-0.5 text-emerald-400 shrink-0" />
+              <p>Deterministic masking keeps bank accounts, cards, VPAs, and phone numbers private.</p>
             </div>
-            <CardDescription>
-              Create an account to start managing your finances
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
+            <div className="flex items-start gap-3">
+              <LineChart className="h-4 w-4 mt-0.5 text-emerald-400 shrink-0" />
+              <p>Digital PDF statement checks verify running-balance arithmetic before import.</p>
+            </div>
+            <div className="flex items-start gap-3">
+              <Lock className="h-4 w-4 mt-0.5 text-emerald-400 shrink-0" />
+              <p>Every row stays scoped to your account with Postgres row-level security.</p>
+            </div>
+          </div>
+        </div>
+        <p className="text-xs text-zinc-500">INR &middot; UPI Ledger &middot; Row-Level Security</p>
+      </div>
+
+      <div className="flex items-center justify-center bg-background p-6">
+        <div className="w-full max-w-sm space-y-6">
+          <div className="space-y-1.5 text-center lg:text-left">
+            <div className="inline-flex items-center gap-2 lg:hidden mb-2">
+              <Image src="/finsaathi-mark.png" alt="FinSaathi Logo" width={28} height={28} className="object-contain" />
+              <span className="text-xl font-semibold tracking-tight">FinSaathi</span>
+            </div>
+            <h1 className="text-2xl font-semibold tracking-tight">Create account</h1>
+            <p className="text-sm text-muted-foreground">
+              Start tracking your INR accounts and recurring payments.
+            </p>
+          </div>
+
+          <form onSubmit={handleEmailSignup} className="space-y-4">
             {error && (
               <Alert variant="destructive">
                 <AlertTriangle className="h-4 w-4" />
@@ -211,50 +234,50 @@ export default function SignupPage() {
               ) : (
                 <Chrome className="mr-2 h-4 w-4" />
               )}
-              Sign up with Google
+              Continue with Google
             </Button>
             <div className="relative">
               <div className="absolute inset-0 flex items-center">
                 <span className="w-full border-t" />
               </div>
               <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-card px-2 text-muted-foreground">
-                  Or continue with
+                <span className="bg-background px-2 text-muted-foreground">
+                  Or email
                 </span>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="firstName">First Name</Label>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="firstName">First name</Label>
                 <Input
                   id="firstName"
                   name="firstName"
-                  placeholder="Sarthak"
+                  placeholder="Aarav"
                   required
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="lastName">Last Name</Label>
+              <div className="space-y-1.5">
+                <Label htmlFor="lastName">Last name</Label>
                 <Input
                   id="lastName"
                   name="lastName"
-                  placeholder="Shahane"
+                  placeholder="Mehta"
                   required
                 />
               </div>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label htmlFor="email">Email</Label>
               <Input
                 id="email"
                 type="email"
                 name="email"
-                placeholder="m@example.com"
+                placeholder="you@example.com"
                 required
                 onChange={() => setError(null)}
               />
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label htmlFor="password">Password</Label>
               <Input
                 id="password"
@@ -265,8 +288,6 @@ export default function SignupPage() {
                 onChange={() => setError(null)}
               />
             </div>
-          </CardContent>
-          <CardFooter className="flex flex-col gap-4">
             <Button
               className="w-full"
               type="submit"
@@ -275,17 +296,18 @@ export default function SignupPage() {
               {isSubmitting && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
-              Sign up
+              Create account
             </Button>
-            <div className="text-center text-sm">
-              Already have an account?
-              <Link href="/login" className="ml-1 underline">
-                Log in
-              </Link>
-            </div>
-          </CardFooter>
-        </form>
-      </Card>
+          </form>
+
+          <p className="text-center text-sm text-muted-foreground">
+            Already have an account?{' '}
+            <Link href="/login" className="text-foreground underline underline-offset-4 hover:text-primary">
+              Sign in
+            </Link>
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

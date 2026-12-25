@@ -20,7 +20,6 @@ import {
   Repeat,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { AnimatedSection } from '@/components/animated-section';
 import { useRealtimeTable } from '@/hooks/use-realtime-table';
@@ -150,51 +149,50 @@ export default function SubscriptionsPage() {
     <div className="flex min-h-screen w-full flex-col">
       <main className="flex flex-1 flex-col gap-6 p-4 md:gap-8 md:p-8">
         <AnimatedSection>
-          <div className="grid gap-4 sm:grid-cols-3 mb-6">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>Detected Commitments</CardDescription>
-                <CardTitle className="text-3xl">{items.length}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                Inter-arrival periodicity &plusmn;3 days &amp; CV &lt; 5%
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>Monthly-Equivalent Burn</CardDescription>
-                <CardTitle className="text-3xl">
-                  {formatINR(summary.monthlyTotal, 0)}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                Weekly &times; 4.33, Yearly &divide; 12
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>Auto-Detected EMIs</CardDescription>
-                <CardTitle className="text-3xl">
-                  {formatINR(summary.emiTotal, 0)}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                {summary.emiCount} loan/EMI commitment(s) feeding DTI score
-              </CardContent>
-            </Card>
+          <div className="mb-6 rounded-xl border bg-card divide-y sm:grid sm:grid-cols-3 sm:divide-y-0 sm:divide-x">
+            <div className="p-5 space-y-1">
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Recurring Bills
+              </p>
+              <p className="text-3xl font-semibold tracking-tight tabular-nums">
+                {items.length}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Regular cadence &amp; consistent amount
+              </p>
+            </div>
+            <div className="p-5 space-y-1">
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Monthly Equivalent
+              </p>
+              <p className="text-3xl font-semibold tracking-tight tabular-nums">
+                {formatINR(summary.monthlyTotal, 0)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Normalized from weekly &amp; yearly cycles
+              </p>
+            </div>
+            <div className="p-5 space-y-1">
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Loan &amp; EMI Total
+              </p>
+              <p className="text-3xl font-semibold tracking-tight tabular-nums">
+                {formatINR(summary.emiTotal, 0)}
+              </p>
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {summary.emiCount} active EMI commitment(s)
+              </p>
+            </div>
           </div>
 
           <Card>
             <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
-                <CardTitle className="flex items-center gap-2">
-                  <Repeat className="h-5 w-5 text-primary" />
-                  Recurring Bills &amp; Subscriptions
+                <CardTitle className="text-xl font-semibold tracking-tight">
+                  Subscriptions &amp; Fixed Bills
                 </CardTitle>
                 <CardDescription>
-                  Unsupervised statistical detection isolates rent, EMIs, SIPs,
-                  OTTs, broadband, and low-jitter utilities without training
-                  labels.
+                  Tracks recurring rent, EMIs, SIPs, utilities, and OTT plans.
                 </CardDescription>
               </div>
               <Button
@@ -241,64 +239,68 @@ export default function SubscriptionsPage() {
                     const isStable = sub.amount_cv < 0.05;
 
                     return (
-                      <Card key={sub.key} className="flex flex-col h-full">
-                        <CardHeader className="pb-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <CardTitle className="text-base flex items-center gap-2 min-w-0">
-                              {sub.is_emi ? (
-                                <Landmark className="h-4 w-4 text-primary shrink-0" />
-                              ) : (
-                                <Repeat className="h-4 w-4 text-primary shrink-0" />
-                              )}
-                              <span className="truncate">
+                      <Card key={sub.key} className="flex flex-col h-full transition-colors hover:border-primary/40">
+                        <CardHeader className="pb-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
+                              <CardTitle className="text-sm font-semibold truncate">
                                 {sub.merchant_normalized}
+                              </CardTitle>
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={
+                                    isStable
+                                      ? 'inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums'
+                                      : 'inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400 tabular-nums'
+                                  }
+                                >
+                                  <span
+                                    className={
+                                      isStable
+                                        ? 'h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-500'
+                                        : 'h-1.5 w-1.5 rounded-full bg-amber-600 dark:bg-amber-500'
+                                    }
+                                  />
+                                  {isStable ? 'Stable' : 'Variable'} &middot; CV{' '}
+                                  {cvPct.toFixed(1)}%
+                                </span>
+                                {sub.is_emi && (
+                                  <Badge variant="destructive" className="h-4 px-1.5 text-[10px]">
+                                    EMI
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-center justify-center rounded-md border bg-muted/70 px-2.5 py-1 text-center shrink-0">
+                              <span className="text-[9px] font-medium uppercase tracking-wider text-muted-foreground">
+                                Day
                               </span>
-                            </CardTitle>
-                            {sub.is_emi && (
-                              <Badge variant="destructive" className="shrink-0">
-                                EMI
-                              </Badge>
-                            )}
+                              <span className="text-sm font-semibold leading-tight tabular-nums">
+                                {String(sub.billing_day).padStart(2, '0')}
+                              </span>
+                            </div>
                           </div>
                         </CardHeader>
-                        <CardContent className="space-y-3 flex-1">
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-2xl font-bold">
+                        <CardContent className="pt-0 mt-auto flex items-end justify-between gap-2">
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-2xl font-semibold tracking-tight tabular-nums">
                               {formatINR(sub.avg_amount)}
                             </span>
-                            <span className="text-sm text-muted-foreground capitalize">
+                            <span className="text-xs text-muted-foreground capitalize">
                               / {sub.cadence}
                             </span>
                           </div>
-
-                          <div className="flex flex-wrap gap-2">
-                            <Badge
-                              className={
-                                isStable
-                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/20'
-                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 hover:bg-amber-500/20'
-                              }
-                            >
-                              <ShieldCheck className="mr-1 h-3 w-3" />
-                              {isStable ? 'Stable' : 'Variable'} &bull; CV{' '}
-                              {cvPct.toFixed(2)}%
-                            </Badge>
-                            <Badge variant="outline">
-                              Day {sub.billing_day}
-                            </Badge>
-                          </div>
-
-                          <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                            <Calendar className="h-3.5 w-3.5" />
-                            <span>Next due: {sub.next_due_date}</span>
-                          </div>
+                          <span className="text-[11px] text-muted-foreground flex items-center gap-1 tabular-nums">
+                            <Calendar className="h-3 w-3" />
+                            {sub.next_due_date}
+                          </span>
                         </CardContent>
                       </Card>
                     );
                   })
                 ) : (
                   <div className="col-span-full text-center text-muted-foreground py-16 space-y-3">
-                    <Sparkles className="size-10 mx-auto text-muted-foreground/60" />
+                    <Repeat className="size-10 mx-auto text-muted-foreground/60" />
                     <h3 className="text-lg font-semibold text-foreground">
                       No recurring bills detected yet
                     </h3>

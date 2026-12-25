@@ -22,11 +22,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="grid min-h-screen w-full lg:grid-cols-[280px_1fr]">
-      <aside className="hidden lg:block sticky top-0 h-screen p-4">
+    <div className="grid min-h-screen w-full lg:grid-cols-[256px_1fr]">
+      <aside className="hidden lg:block sticky top-0 h-screen">
         <Sidebar isInSheet={false} />
       </aside>
-      <div className="flex flex-col overflow-x-hidden">
+      <div className="flex min-w-0 flex-col overflow-x-hidden">
         <Header />
         {children}
       </div>

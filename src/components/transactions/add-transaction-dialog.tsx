@@ -119,8 +119,7 @@ export function AddTransactionDialog({
       setValue('category', result.category);
       const confPct = Math.round(result.confidence * 100);
       setPredictionHint(
-        `Predicted "${result.category}" via ${result.source} (${confPct}% confidence)${
-          result.needs_review ? ' — Needs Review' : ''
+        `Predicted "${result.category}" via ${result.source} (${confPct}% confidence)${result.needs_review ? ' — Needs Review' : ''
         }`
       );
     } catch (err) {

@@ -362,15 +362,12 @@ export default function TransactionsPage() {
           <CardHeader>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div className="space-y-1.5">
-                <CardTitle className="flex items-center gap-2">
-                  <span>All Transactions</span>
-                  <Badge variant="outline" className="text-xs font-normal">
-                    Realtime
-                  </Badge>
+                <CardTitle className="text-xl font-semibold tracking-tight">
+                  Transactions
                 </CardTitle>
                 <CardDescription>
-                  PII-scrubbed ledger with 3-tier Indian UPI auto-categorization
-                  and 1-click Tier-1 rule learning.
+                  Account, card, and UPI details are masked automatically.
+                  Update any category to save a rule for that merchant.
                 </CardDescription>
               </div>
               {needsReviewCount > 0 && (
@@ -571,10 +568,10 @@ export default function TransactionsPage() {
                       />
                     </TableHead>
                   )}
-                  <TableHead>Merchant &amp; Scrubbed Narration</TableHead>
+                  <TableHead>Merchant</TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead className="text-right">Amount</TableHead>
-                  <TableHead>Category &amp; Confidence</TableHead>
+                  <TableHead>Category</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -678,13 +675,14 @@ export default function TransactionsPage() {
                             </p>
                           )}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-sm">
+                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                           {(txn.txn_timestamp || '').slice(0, 10)}
                         </TableCell>
                         <TableCell
-                          className={`text-right whitespace-nowrap font-semibold ${
-                            isDebit ? 'text-destructive' : 'text-emerald-600'
-                          }`}
+                          className={`text-right whitespace-nowrap font-medium tabular-nums ${isDebit
+                            ? 'text-foreground'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
                         >
                           {isDebit ? '-' : '+'}
                           {formatINR(Math.abs(Number(txn.amount)))}
@@ -711,19 +709,20 @@ export default function TransactionsPage() {
                             </Select>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               {needsReview ? (
-                                <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 hover:bg-amber-500/20 text-[10px]">
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-amber-600 dark:bg-amber-500" />
                                   Needs Review
                                   {confidence !== null
-                                    ? ` (${Math.round(confidence * 100)}%)`
+                                    ? ` · ${Math.round(confidence * 100)}%`
                                     : ''}
-                                </Badge>
+                                </span>
                               ) : (
                                 confidence !== null && (
-                                  <span className="text-[11px] text-muted-foreground">
+                                  <span className="text-[11px] text-muted-foreground tabular-nums">
                                     {txn.category_source === 'rule'
-                                      ? 'Tier-1 rule'
-                                      : 'TF-IDF'}{' '}
-                                    &bull; {Math.round(confidence * 100)}%
+                                      ? 'Rule'
+                                      : 'Auto'}{' '}
+                                    &middot; {Math.round(confidence * 100)}%
                                   </span>
                                 )
                               )}

@@ -42,7 +42,6 @@ import {
   MessageSquareText,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   AlertTriangle,
   Database,
   Save,
@@ -472,287 +471,173 @@ export default function AccountsPage() {
           </Alert>
         )}
 
-        {/* Zero-License Ingestion Hub */}
+        {/* Top Summary & Actions */}
         <AnimatedSection>
-          <div className="space-y-2 mb-4">
-            <h1 className="text-2xl font-bold tracking-tight">
-              Accounts &amp; Zero-License Sync Hub
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Built for India&apos;s Jan 2027 sub-₹500 UPI SMS alert cutoff —
-              combine ReBIT AA v2.0 schema, Gmail bank alerts, and live Android
-              SMS webhooks with deterministic PII scrubbing.
-            </p>
-          </div>
-          <div className="grid gap-4 lg:grid-cols-3">
-            {/* Card 1: ReBIT AA v2.0 Sandbox */}
-            <Card className="flex flex-col">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Database className="h-5 w-5 text-primary" />
-                  Connect Account Aggregator
-                </CardTitle>
-                <CardDescription>
-                  ReBIT AA v2.0.0 Sandbox — seeds a 180-day salaried Indian
-                  INR/UPI ledger with 7 recurring bills and Day-120 lifestyle
-                  creep.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex-1 space-y-3">
-                {rebitResult && (
-                  <div className="rounded-lg border bg-emerald-500/10 border-emerald-500/30 p-3 text-sm space-y-1">
-                    <p className="font-medium text-emerald-700 dark:text-emerald-400">
-                      Sandbox ledger synced!
-                    </p>
-                    <p className="text-muted-foreground">
-                      Inserted <strong>{rebitResult.inserted_txns}</strong>{' '}
-                      transactions &bull; Detected{' '}
-                      <strong>{rebitResult.recurring_detected}</strong>{' '}
-                      recurring bills
-                      {typeof rebitResult.health_score === 'number'
-                        ? ` • Health Score ${rebitResult.health_score.toFixed(1)}`
-                        : ''}
-                    </p>
-                  </div>
-                )}
-              </CardContent>
-              <CardFooter>
-                <Button
-                  className="w-full"
-                  onClick={() => void handleConnectRebit()}
-                  disabled={isRunningRebit}
-                >
-                  {isRunningRebit ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="mr-2 h-4 w-4" />
-                  )}
-                  Connect Account Aggregator (ReBIT v2.0)
-                </Button>
-              </CardFooter>
-            </Card>
-
-            {/* Card 2: Gmail Bank Alerts */}
-            <Card className="flex flex-col">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Mail className="h-5 w-5 text-primary" />
-                  Sync Gmail Bank Alerts
-                </CardTitle>
-                <CardDescription>
-                  Testing-mode whitelisted accounts only (<code>gmail.readonly</code>{' '}
-                  restricted scope) — closes India&apos;s Jan 2027 sub-₹500 UPI
-                  SMS alert cutoff.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex-1 space-y-3">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full"
-                  onClick={() => void handleConnectGmailOAuth()}
-                  disabled={isConnectingGmail}
-                >
-                  {isConnectingGmail ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Mail className="mr-2 h-4 w-4" />
-                  )}
-                  {gmailAccessToken
-                    ? 'Reconnect Gmail (OAuth Token Ready)'
-                    : 'Connect Gmail (Google OAuth)'}
-                </Button>
-                <div className="space-y-1">
-                  <Label htmlFor="gmail-token" className="text-xs">
-                    Or paste Testing-mode OAuth access token
-                  </Label>
-                  <Input
-                    id="gmail-token"
-                    type="password"
-                    placeholder="ya29...."
-                    value={gmailAccessToken}
-                    onChange={(e) => setGmailAccessToken(e.target.value)}
-                  />
-                </div>
-                {gmailResult && (
-                  <div className="rounded-lg border bg-emerald-500/10 border-emerald-500/30 p-3 text-sm">
-                    Synced <strong>{gmailResult.synced_count}</strong> alert(s),
-                    skipped <strong>{gmailResult.duplicates_skipped}</strong>{' '}
-                    duplicate(s).
-                  </div>
-                )}
-              </CardContent>
-              <CardFooter>
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  onClick={() => void handleSyncGmail()}
-                  disabled={isSyncingGmail}
-                >
-                  {isSyncingGmail ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                  )}
-                  Sync Gmail Bank Alerts
-                </Button>
-              </CardFooter>
-            </Card>
-
-            {/* Card 3: Live Android SMS Webhook */}
-            <Card className="flex flex-col">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <MessageSquareText className="h-5 w-5 text-primary" />
-                  Live Android SMS Webhook
-                </CardTitle>
-                <CardDescription>
-                  Forward HDFC/ICICI/Axis/SBI SMS alerts with{' '}
-                  <code>X-Webhook-Secret</code>. Every alert is PII-scrubbed
-                  before storage.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex-1 space-y-3">
-                <div className="space-y-1">
-                  <Label className="text-xs">Webhook URL</Label>
-                  <div className="flex gap-1">
-                    <Input
-                      readOnly
-                      value={
-                        webhookUrl || 'Set NEXT_PUBLIC_FASTAPI_URL in .env.local'
-                      }
-                      className="font-mono text-xs"
-                    />
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={() => void handleCopy(webhookUrl, 'url')}
-                      disabled={!webhookUrl}
-                      aria-label="Copy webhook URL"
-                    >
-                      {copiedField === 'url' ? (
-                        <Check className="h-4 w-4 text-emerald-600" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </Button>
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">X-Webhook-Secret</Label>
-                  <div className="flex gap-1">
-                    <Input
-                      readOnly
-                      type={showSecret ? 'text' : 'password'}
-                      value={webhookSecret ?? 'Not loaded yet'}
-                      className="font-mono text-xs"
-                    />
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={() => setShowSecret((prev) => !prev)}
-                      disabled={!webhookSecret}
-                      aria-label="Toggle webhook secret visibility"
-                    >
-                      {showSecret ? (
-                        <EyeOff className="h-4 w-4" />
-                      ) : (
-                        <Eye className="h-4 w-4" />
-                      )}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={() =>
-                        void handleCopy(webhookSecret ?? '', 'secret')
-                      }
-                      disabled={!webhookSecret}
-                      aria-label="Copy webhook secret"
-                    >
-                      {copiedField === 'secret' ? (
-                        <Check className="h-4 w-4 text-emerald-600" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </Button>
-                  </div>
-                </div>
-                {smsResult && (
-                  <div className="rounded-lg border bg-emerald-500/10 border-emerald-500/30 p-3 text-xs space-y-1">
-                    <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
-                      <ShieldCheck className="h-4 w-4" />
-                      <span>
-                        {smsResult.status === 'duplicate'
-                          ? 'Duplicate ignored'
-                          : 'Ingested & PII-scrubbed'}{' '}
-                        &bull; {smsResult.category}
-                      </span>
-                    </div>
-                    <p className="font-mono text-muted-foreground break-all">
-                      {smsResult.scrubbed_narration}
-                    </p>
-                    <Link
-                      href="/transactions"
-                      className="inline-block underline text-primary"
-                    >
-                      View live in Transactions &rarr;
-                    </Link>
-                  </div>
-                )}
-              </CardContent>
-              <CardFooter>
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => void handleSendTestSms()}
-                  disabled={isSendingTestSms}
-                >
-                  {isSendingTestSms ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <MessageSquareText className="mr-2 h-4 w-4" />
-                  )}
-                  Send Test ₹450 Swiggy UPI SMS
-                </Button>
-              </CardFooter>
-            </Card>
+          <div className="flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-end sm:justify-between">
+            <div className="space-y-1">
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Total Liquid Balance &middot; {accounts.length} Account{accounts.length === 1 ? '' : 's'}
+              </p>
+              <div className="text-3xl font-semibold tracking-tight tabular-nums">
+                {formatINR(totalBalance)}
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Manage linked bank accounts, cash-flow buffer, and sync sources.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshAccounts()}
+              >
+                <RefreshCw className="mr-2 h-4 w-4" />
+                Refresh
+              </Button>
+              <Button size="sm" onClick={() => setIsLinkDialogOpen(true)}>
+                <PlusCircle className="mr-2 h-4 w-4" />
+                Link New Account
+              </Button>
+            </div>
           </div>
         </AnimatedSection>
 
-        {/* Liquidity Buffer & Monthly Income Settings (replaces pruned /settings) */}
+        {/* Linked Accounts (Above the Fold) */}
         <AnimatedSection delay={0.05}>
+          <div className="space-y-3">
+            <h2 className="text-sm font-medium uppercase tracking-wider text-muted-foreground">
+              Linked Accounts
+            </h2>
+            {accountsError && (
+              <Alert variant="destructive">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>{accountsError}</AlertDescription>
+              </Alert>
+            )}
+
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {isLoadingAccounts ? (
+                Array.from({ length: 3 }).map((_, i) => (
+                  <Card key={i}>
+                    <CardHeader className="pb-2">
+                      <Skeleton className="h-5 w-32" />
+                    </CardHeader>
+                    <CardContent className="space-y-2">
+                      <Skeleton className="h-8 w-36" />
+                      <Skeleton className="h-4 w-44" />
+                    </CardContent>
+                  </Card>
+                ))
+              ) : accounts.length > 0 ? (
+                accounts.map((account) => {
+                  const Icon =
+                    ACCOUNT_ICONS[account.account_type] ||
+                    ACCOUNT_ICONS.default;
+                  return (
+                    <Card key={account.id} className="group transition-colors hover:border-primary/40">
+                      <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-3 gap-2">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-muted/70">
+                            <Icon className="h-4 w-4 text-foreground" />
+                          </div>
+                          <div className="space-y-0.5 min-w-0">
+                            <CardTitle className="text-sm font-medium truncate">
+                              {account.name}
+                            </CardTitle>
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                              <span className="capitalize">{account.account_type}</span>
+                              {account.masked_acc_number && (
+                                <>
+                                  <span>&middot;</span>
+                                  <span className="font-mono">
+                                    {account.masked_acc_number}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7"
+                            onClick={() => {
+                              setSelectedAccount(account);
+                              setIsEditDialogOpen(true);
+                            }}
+                            aria-label={`Edit ${account.name}`}
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7"
+                            onClick={() => setAccountToDelete(account)}
+                            aria-label={`Delete ${account.name}`}
+                          >
+                            <Trash2 className="size-3.5 text-destructive" />
+                          </Button>
+                        </div>
+                      </CardHeader>
+                      <CardContent className="pt-0">
+                        <div className="text-2xl font-semibold tracking-tight tabular-nums">
+                          {formatINR(Number(account.balance))}
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {account.institution || 'Manually linked'}
+                        </p>
+                      </CardContent>
+                    </Card>
+                  );
+                })
+              ) : (
+                <div className="col-span-full rounded-xl border border-dashed py-10 px-4 text-center space-y-1.5">
+                  <p className="text-sm font-medium text-foreground">
+                    No accounts linked yet
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Link an account manually above or load the sample ReBIT v2.0 ledger below.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </AnimatedSection>
+
+        {/* Liquidity Buffer & Monthly Income Settings */}
+        <AnimatedSection delay={0.08}>
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">
-                Liquidity Buffer &amp; Income Baseline
-              </CardTitle>
-              <CardDescription>
-                Used by the 60-day cash-flow forecaster and What-If Simulator to
-                trigger buffer breach alerts.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+            <CardContent className="pt-6">
               <form
                 onSubmit={(e) => void handleSaveProfile(e)}
-                className="grid gap-4 sm:grid-cols-3 sm:items-end"
+                className="grid gap-4 lg:grid-cols-[1.2fr_1fr_1fr_auto] lg:items-end"
               >
+                <div className="space-y-1">
+                  <h2 className="text-sm font-semibold">Cash-Flow Baseline</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Sets buffer breach alerts for forecasts and What-If simulations.
+                  </p>
+                </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="liquidity-buffer">
-                    Liquidity Buffer Target (₹)
+                  <Label htmlFor="liquidity-buffer" className="text-xs">
+                    Liquidity Buffer (₹)
                   </Label>
                   <Input
                     id="liquidity-buffer"
                     type="number"
                     min="0"
                     step="500"
+                    className="tabular-nums"
                     value={liquidityBuffer}
                     onChange={(e) => setLiquidityBuffer(e.target.value)}
                     required
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="monthly-income">
-                    Monthly Income Estimate (₹)
+                  <Label htmlFor="monthly-income" className="text-xs">
+                    Monthly Income (₹)
                   </Label>
                   <Input
                     id="monthly-income"
@@ -760,146 +645,288 @@ export default function AccountsPage() {
                     min="0"
                     step="1000"
                     placeholder="e.g., 85000"
+                    className="tabular-nums"
                     value={monthlyIncome}
                     onChange={(e) => setMonthlyIncome(e.target.value)}
                   />
                 </div>
-                <Button type="submit" disabled={isSavingProfile}>
+                <Button type="submit" disabled={isSavingProfile} className="w-full lg:w-auto">
                   {isSavingProfile ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   ) : (
                     <Save className="mr-2 h-4 w-4" />
                   )}
-                  Save Baseline
+                  Save
                 </Button>
               </form>
             </CardContent>
           </Card>
         </AnimatedSection>
 
-        {/* Linked Accounts */}
+        {/* Sync Sources */}
         <AnimatedSection delay={0.1}>
-          <Card>
-            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1">
-                <CardTitle>Linked Accounts</CardTitle>
-                <CardDescription>
-                  Total liquid balance across {accounts.length} account(s):{' '}
-                  <strong className="text-foreground">
-                    {formatINR(totalBalance)}
-                  </strong>
-                </CardDescription>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void refreshAccounts()}
-                >
-                  <RefreshCw className="mr-2 h-4 w-4" />
-                  Refresh
-                </Button>
-                <Button size="sm" onClick={() => setIsLinkDialogOpen(true)}>
-                  <PlusCircle className="mr-2 h-4 w-4" />
-                  Link New Account
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {accountsError && (
-                <Alert variant="destructive" className="mb-4">
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertDescription>{accountsError}</AlertDescription>
-                </Alert>
-              )}
-
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {isLoadingAccounts ? (
-                  Array.from({ length: 3 }).map((_, i) => (
-                    <Card key={i}>
-                      <CardHeader className="pb-2">
-                        <Skeleton className="h-5 w-32" />
-                      </CardHeader>
-                      <CardContent className="space-y-2">
-                        <Skeleton className="h-8 w-36" />
-                        <Skeleton className="h-4 w-44" />
-                      </CardContent>
-                    </Card>
-                  ))
-                ) : accounts.length > 0 ? (
-                  accounts.map((account) => {
-                    const Icon =
-                      ACCOUNT_ICONS[account.account_type] ||
-                      ACCOUNT_ICONS.default;
-                    return (
-                      <Card key={account.id} className="h-full">
-                        <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-2 gap-2">
-                          <div className="space-y-1 min-w-0">
-                            <CardTitle className="text-sm font-medium flex items-center gap-2">
-                              <Icon className="size-4 text-muted-foreground shrink-0" />
-                              <span className="truncate">{account.name}</span>
-                            </CardTitle>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge variant="secondary" className="capitalize">
-                                {account.account_type}
-                              </Badge>
-                              {account.masked_acc_number && (
-                                <span className="text-xs font-mono text-muted-foreground">
-                                  {account.masked_acc_number}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-8"
-                              onClick={() => {
-                                setSelectedAccount(account);
-                                setIsEditDialogOpen(true);
-                              }}
-                              aria-label={`Edit ${account.name}`}
-                            >
-                              <Pencil className="size-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-8"
-                              onClick={() => setAccountToDelete(account)}
-                              aria-label={`Delete ${account.name}`}
-                            >
-                              <Trash2 className="size-4 text-destructive" />
-                            </Button>
-                          </div>
-                        </CardHeader>
-                        <CardContent>
-                          <div className="text-2xl font-bold">
-                            {formatINR(Number(account.balance))}
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-1">
-                            {account.institution || 'Manually linked account'}
-                          </p>
-                        </CardContent>
-                      </Card>
-                    );
-                  })
-                ) : (
-                  <div className="col-span-full text-center text-muted-foreground py-12 space-y-2">
-                    <p className="font-medium text-foreground">
-                      No accounts linked yet.
-                    </p>
-                    <p className="text-sm">
-                      Click &quot;Connect Account Aggregator (ReBIT v2.0)&quot;
-                      above for an instant 180-day Indian ledger, or link an
-                      account manually.
-                    </p>
+          <div className="space-y-3">
+            <h2 className="text-sm font-medium uppercase tracking-wider text-muted-foreground">
+              Transaction Sync Sources
+            </h2>
+            <div className="grid gap-4 lg:grid-cols-3">
+              {/* Card 1: ReBIT AA v2.0 Sandbox */}
+              <Card className="flex flex-col">
+                <CardHeader className="pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-md border bg-muted/70">
+                      <Database className="h-4 w-4 text-primary" />
+                    </div>
+                    <CardTitle className="text-sm font-semibold">
+                      Account Aggregator
+                    </CardTitle>
                   </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
+                  <CardDescription className="text-xs pt-1">
+                    Load a 6-month sample INR/UPI ledger with recurring bills.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex-1 space-y-3">
+                  <ul className="space-y-2 text-xs text-muted-foreground">
+                    <li className="flex items-center gap-2">
+                      <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span>180-day Indian INR/UPI ledger</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span>7 recurring bills &amp; EMIs pre-seeded</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span>Masked account &amp; UPI narrations</span>
+                    </li>
+                  </ul>
+                  {rebitResult && (
+                    <div className="rounded-lg border bg-emerald-500/10 border-emerald-500/30 p-3 text-xs space-y-1">
+                      <p className="font-medium text-emerald-700 dark:text-emerald-400">
+                        Sample ledger synced
+                      </p>
+                      <p className="text-muted-foreground tabular-nums">
+                        {rebitResult.inserted_txns} transactions &middot;{' '}
+                        {rebitResult.recurring_detected} recurring bills
+                        {typeof rebitResult.health_score === 'number'
+                          ? ` · Score ${rebitResult.health_score.toFixed(1)}`
+                          : ''}
+                      </p>
+                    </div>
+                  )}
+                </CardContent>
+                <CardFooter>
+                  <Button
+                    className="w-full h-auto min-h-9 py-2 whitespace-normal text-center leading-snug"
+                    size="sm"
+                    onClick={() => void handleConnectRebit()}
+                    disabled={isRunningRebit}
+                  >
+                    {isRunningRebit ? (
+                      <Loader2 className="mr-2 h-4 w-4 shrink-0 animate-spin" />
+                    ) : (
+                      <Database className="mr-2 h-4 w-4 shrink-0" />
+                    )}
+                    <span>Connect Account Aggregator (ReBIT v2.0)</span>
+                  </Button>
+                </CardFooter>
+              </Card>
+
+              {/* Card 2: Gmail Bank Alerts */}
+              <Card className="flex flex-col">
+                <CardHeader className="pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-md border bg-muted/70">
+                      <Mail className="h-4 w-4 text-primary" />
+                    </div>
+                    <CardTitle className="text-sm font-semibold">
+                      Gmail Bank Alerts
+                    </CardTitle>
+                  </div>
+                  <CardDescription className="text-xs pt-1">
+                    Read-only access to alert emails (whitelisted test accounts).
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex-1 space-y-2.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => void handleConnectGmailOAuth()}
+                    disabled={isConnectingGmail}
+                  >
+                    {isConnectingGmail ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Mail className="mr-2 h-4 w-4" />
+                    )}
+                    {gmailAccessToken
+                      ? 'Reconnect Gmail (Ready)'
+                      : 'Connect Gmail'}
+                  </Button>
+                  <div className="space-y-1">
+                    <Label htmlFor="gmail-token" className="text-xs text-muted-foreground">
+                      Or paste test OAuth token
+                    </Label>
+                    <Input
+                      id="gmail-token"
+                      type="password"
+                      placeholder="ya29...."
+                      className="h-8 text-xs font-mono"
+                      value={gmailAccessToken}
+                      onChange={(e) => setGmailAccessToken(e.target.value)}
+                    />
+                  </div>
+                  {gmailResult && (
+                    <div className="rounded-lg border bg-emerald-500/10 border-emerald-500/30 p-2.5 text-xs tabular-nums">
+                      Synced {gmailResult.synced_count} alert(s), skipped{' '}
+                      {gmailResult.duplicates_skipped} duplicate(s).
+                    </div>
+                  )}
+                </CardContent>
+                <CardFooter>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full h-auto min-h-9 py-2 whitespace-normal text-center leading-snug"
+                    onClick={() => void handleSyncGmail()}
+                    disabled={isSyncingGmail}
+                  >
+                    {isSyncingGmail ? (
+                      <Loader2 className="mr-2 h-4 w-4 shrink-0 animate-spin" />
+                    ) : (
+                      <RefreshCw className="mr-2 h-4 w-4 shrink-0" />
+                    )}
+                    <span>Sync Gmail Bank Alerts</span>
+                  </Button>
+                </CardFooter>
+              </Card>
+
+              {/* Card 3: Live Android SMS Webhook */}
+              <Card className="flex flex-col">
+                <CardHeader className="pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-md border bg-muted/70">
+                      <MessageSquareText className="h-4 w-4 text-primary" />
+                    </div>
+                    <CardTitle className="text-sm font-semibold">
+                      Android SMS Webhook
+                    </CardTitle>
+                  </div>
+                  <CardDescription className="text-xs pt-1">
+                    Forward HDFC, ICICI, Axis, or SBI SMS alerts. Masked before storage.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex-1 space-y-2.5">
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">Endpoint URL</Label>
+                    <div className="flex gap-1">
+                      <Input
+                        readOnly
+                        value={
+                          webhookUrl || 'Set NEXT_PUBLIC_FASTAPI_URL in .env.local'
+                        }
+                        className="h-8 font-mono text-xs"
+                      />
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        className="h-8 w-8 shrink-0"
+                        onClick={() => void handleCopy(webhookUrl, 'url')}
+                        disabled={!webhookUrl}
+                        aria-label="Copy webhook URL"
+                      >
+                        {copiedField === 'url' ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">Webhook Secret</Label>
+                    <div className="flex gap-1">
+                      <Input
+                        readOnly
+                        type={showSecret ? 'text' : 'password'}
+                        value={webhookSecret ?? 'Not loaded yet'}
+                        className="h-8 font-mono text-xs"
+                      />
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        className="h-8 w-8 shrink-0"
+                        onClick={() => setShowSecret((prev) => !prev)}
+                        disabled={!webhookSecret}
+                        aria-label="Toggle webhook secret visibility"
+                      >
+                        {showSecret ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        className="h-8 w-8 shrink-0"
+                        onClick={() =>
+                          void handleCopy(webhookSecret ?? '', 'secret')
+                        }
+                        disabled={!webhookSecret}
+                        aria-label="Copy webhook secret"
+                      >
+                        {copiedField === 'secret' ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                  {smsResult && (
+                    <div className="rounded-lg border bg-emerald-500/10 border-emerald-500/30 p-2.5 text-xs space-y-1">
+                      <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>
+                          {smsResult.status === 'duplicate'
+                            ? 'Duplicate ignored'
+                            : 'Ingested & masked'}{' '}
+                          &middot; {smsResult.category}
+                        </span>
+                      </div>
+                      <p className="font-mono text-muted-foreground break-all">
+                        {smsResult.scrubbed_narration}
+                      </p>
+                      <Link
+                        href="/transactions"
+                        className="inline-block underline text-primary"
+                      >
+                        View in Transactions &rarr;
+                      </Link>
+                    </div>
+                  )}
+                </CardContent>
+                <CardFooter>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => void handleSendTestSms()}
+                    disabled={isSendingTestSms}
+                  >
+                    {isSendingTestSms ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <MessageSquareText className="mr-2 h-4 w-4" />
+                    )}
+                    Send Test ₹450 Swiggy UPI SMS
+                  </Button>
+                </CardFooter>
+              </Card>
+            </div>
+          </div>
         </AnimatedSection>
       </main>
 
