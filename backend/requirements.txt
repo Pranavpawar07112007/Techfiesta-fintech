@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+pydantic>=2.0
+python-dotenv
+httpx
+supabase
+PyJWT[crypto]
+numpy
+pandas
+scikit-learn
+joblib
+statsmodels
+river>=0.24.1
+pdfplumber
+python-multipart
+google-genai
+pytest
