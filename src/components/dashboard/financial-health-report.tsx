@@ -1,284 +1,305 @@
-
 'use client';
 
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
-  CardFooter,
 } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
-import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
 import {
-  generateFinancialOverview,
-  type FinancialOverviewInput,
-  type FinancialOverviewOutput,
-} from '@/ai/flows/generate-financial-overview';
-import type { WithId } from '@/firebase/firestore/use-collection';
-import { Lightbulb, Info, TrendingUp, Target, ShieldCheck, AlertTriangle, HelpCircle, RefreshCw, PieChart, Briefcase, Banknote, Loader2, Sparkles } from 'lucide-react';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import { Button } from '../ui/button';
-import { useUser, useFirestore, useCollection, useMemoFirebase, useDoc } from '@/firebase';
-import { collection, query, doc } from 'firebase/firestore';
-import { getMonth, getYear, parseISO, startOfMonth, endOfMonth } from 'date-fns';
-import { getMarketNews, type MarketNewsItem } from '@/services/finnhub';
+  AlertTriangle,
+  ArrowRight,
+  Bot,
+  Landmark,
+  ShieldCheck,
+  SlidersHorizontal,
+  TrendingUp,
+} from 'lucide-react';
 
-interface FinancialHealthReportProps {
-  transactions: WithId<any>[];
-  budgets: WithId<any>[];
-  goals: WithId<any>[];
+export interface HealthScoreData {
+  overall_score: number;
+  savings_rate_pct: number;
+  fixed_ratio_pct: number;
+  emergency_runway_months: number;
+  dti_pct: number;
+  sub_scores: {
+    savings: number;
+    runway: number;
+    dti: number;
+    fixed: number;
+  };
 }
 
+interface FinancialHealthReportProps {
+  transactionCount: number;
+  healthData?: HealthScoreData | null;
+  source?: 'live' | 'preview';
+}
 
-const getScoreColor = (score: number) => {
-    if (score >= 80) return "text-green-500";
-    if (score >= 50) return "text-yellow-500";
-    return "text-red-500";
+const REFERENCE_HEALTH: HealthScoreData = {
+  overall_score: 86.0,
+  savings_rate_pct: 36.5,
+  emergency_runway_months: 4.19,
+  dti_pct: 17.9,
+  fixed_ratio_pct: 37.6,
+  sub_scores: {
+    savings: 100,
+    runway: 69.8,
+    dti: 80.3,
+    fixed: 100,
+  },
+};
+
+function getScoreMeta(score: number) {
+  if (score >= 70) {
+    return {
+      label: 'Healthy',
+      stroke: '#10b981',
+      textClass: 'text-emerald-600 dark:text-emerald-400',
+      Icon: ShieldCheck,
+    };
+  }
+  if (score >= 45) {
+    return {
+      label: 'Moderate',
+      stroke: '#f59e0b',
+      textClass: 'text-amber-600 dark:text-amber-400',
+      Icon: TrendingUp,
+    };
+  }
+  return {
+    label: 'Stressed',
+    stroke: '#ef4444',
+    textClass: 'text-destructive',
+    Icon: AlertTriangle,
+  };
 }
 
 export function FinancialHealthReport({
-  transactions,
-  budgets,
-  goals,
+  transactionCount,
+  healthData,
+  source: propSource,
 }: FinancialHealthReportProps) {
-  const [report, setReport] = useState<FinancialOverviewOutput | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [marketNews, setMarketNews] = useState<MarketNewsItem[]>([]);
-  const [isLoadingNews, setIsLoadingNews] = useState(true);
-
-  const { user } = useUser();
-  const firestore = useFirestore();
+  const [fetchedData, setFetchedData] = useState<HealthScoreData | null>(null);
+  const [fetchedSource, setFetchedSource] = useState<'live' | 'preview'>(
+    'preview'
+  );
 
   useEffect(() => {
-    async function fetchNews() {
-      setIsLoadingNews(true);
-      const { news, error } = await getMarketNews('general');
-      if (error) {
-        // The error is logged by the service, no need to log it here again.
-      }
-      setMarketNews(news.slice(0, 5)); // Get top 5 for context
-      setIsLoadingNews(false);
-    }
-    fetchNews();
-  }, []);
+    if (healthData !== undefined) return;
+    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
+    if (!fastapiUrl) return;
 
-  const accountsQuery = useMemoFirebase(() => !user ? null : query(collection(firestore, `users/${user.uid}/accounts`)), [user, firestore]);
-  const investmentsQuery = useMemoFirebase(() => !user ? null : query(collection(firestore, `users/${user.uid}/investments`)), [user, firestore]);
-  const debtsQuery = useMemoFirebase(() => !user ? null : query(collection(firestore, `users/${user.uid}/debts`)), [user, firestore]);
-  const userProfileRef = useMemoFirebase(() => !user ? null : doc(firestore, `users/${user.uid}/profile/${user.uid}`), [user, firestore]);
-
-  const { data: accounts, isLoading: loadingAccounts } = useCollection(accountsQuery);
-  const { data: investments, isLoading: loadingInvestments } = useCollection(investmentsQuery);
-  const { data: debts, isLoading: loadingDebts } = useCollection(debtsQuery);
-  const { data: userProfile, isLoading: loadingProfile } = useDoc(userProfileRef);
-
-  const isDataLoading = loadingAccounts || loadingInvestments || loadingDebts || loadingProfile || isLoadingNews;
-
-  const getCurrentMonthTransactions = useCallback(() => {
-    if (!transactions) return [];
-    const now = new Date();
-    const currentMonthStart = startOfMonth(now);
-    const currentMonthEnd = endOfMonth(now);
-    return transactions.filter(t => {
-        const transactionDate = parseISO(t.date);
-        return transactionDate >= currentMonthStart && transactionDate <= currentMonthEnd;
-    });
-  }, [transactions]);
-
-
-  const fetchReport = useCallback(async () => {
-    setIsGenerating(true);
-    setError(null);
-    setReport(null);
-
-    if (isDataLoading || !accounts || !investments || !debts || !userProfile) {
-        setError('Could not generate report because some financial data is still loading.');
-        setIsGenerating(false);
-        return;
-    };
-
-    const currentMonthTransactions = getCurrentMonthTransactions();
-    
-    const processedBudgets = budgets.map(budget => {
-        const spent = currentMonthTransactions
-            .filter(t => t.category === budget.name && t.amount < 0)
-            .reduce((acc, t) => acc + Math.abs(t.amount), 0);
-        return {
-            category: budget.name,
-            limit: budget.limit,
-            spent,
+    let active = true;
+    async function loadHealthScore() {
+      try {
+        const res = await fetch(`${fastapiUrl}/api/v1/ml/health-score`);
+        if (!res.ok) return;
+        const json: HealthScoreData = await res.json();
+        if (active && typeof json.overall_score === 'number') {
+          setFetchedData(json);
+          setFetchedSource('live');
         }
-    });
-
-    const achievementsSummary = {
-        points: userProfile?.points || 0,
-        count: userProfile?.achievements?.length || 0,
-    };
-
-    try {
-        const input: FinancialOverviewInput = {
-            transactions: JSON.stringify(currentMonthTransactions),
-            accounts: JSON.stringify(accounts),
-            investments: JSON.stringify(investments),
-            budgets: JSON.stringify(processedBudgets),
-            goals: JSON.stringify(goals),
-            debts: JSON.stringify(debts),
-            achievements: JSON.stringify(achievementsSummary),
-            marketNews: JSON.stringify(marketNews),
-        };
-
-        const result = await generateFinancialOverview(input);
-        setReport(result);
-    } catch (err: any) {
-      console.error(err);
-      setError('Failed to generate financial report. The AI service may be temporarily unavailable.');
-    } finally {
-        setIsGenerating(false);
+      } catch {
+        // Keep preview score when FastAPI isn't reachable yet.
+      }
     }
-  }, [isDataLoading, accounts, investments, debts, userProfile, getCurrentMonthTransactions, budgets, goals, marketNews]);
+    void loadHealthScore();
+    return () => {
+      active = false;
+    };
+  }, [healthData, transactionCount]);
 
-  const renderInitialState = () => (
-    <div className="flex flex-col items-center justify-center h-full text-center text-muted-foreground p-4 rounded-lg">
-        <Sparkles className="size-12 mb-4 text-primary" />
-        <h3 className="text-lg font-semibold">Generate Your Financial Health Report</h3>
-        <p>Let FinSaathi analyze your current month's activity to provide personalized insights and a wellness score.</p>
-    </div>
-  );
-
-  const renderGeneratingState = () => (
-     <div className="flex flex-col items-center justify-center h-full text-center text-muted-foreground p-4 rounded-lg">
-        <Loader2 className="size-12 animate-spin mb-4" />
-        <p>FinSaathi is analyzing your data...</p>
-    </div>
-  );
-
-  const renderErrorState = () => (
-     <div className="flex flex-col items-center justify-center h-full text-center text-destructive bg-destructive/10 p-4 rounded-lg">
-        <AlertTriangle className="size-12 mb-4" />
-        <h3 className="font-semibold">Analysis Failed</h3>
-        <p className="text-sm mb-4">{error}</p>
-        <Button variant="destructive" onClick={fetchReport}>
-            <RefreshCw className="mr-2" />
-            Try Again
-        </Button>
-    </div>
-  );
-
-  const renderReport = () => {
-    if (!report) return null;
-    const WellnessIcon = report.wellnessScore >= 80 ? ShieldCheck : report.wellnessScore >= 50 ? TrendingUp : AlertTriangle;
+  // Cold-start empty state for brand-new users with 0 transactions
+  if (transactionCount === 0) {
     return (
-        <div className="grid gap-8">
-            <div className="grid md:grid-cols-3 gap-6">
-                <div className="md:col-span-2 space-y-2">
-                    <h3 className="font-semibold text-lg">Summary</h3>
-                    <p className="text-muted-foreground">{report.headlineSummary}</p>
-                </div>
-                <Card className="flex flex-col items-center justify-center p-4 bg-muted/50">
-                    <div className="flex items-center gap-2 mb-2">
-                        <p className="text-sm font-medium text-muted-foreground">Financial Wellness Score</p>
-                        <Popover>
-                            <PopoverTrigger asChild>
-                                <button aria-label="Report details">
-                                <HelpCircle className="size-4 text-muted-foreground cursor-pointer" />
-                                </button>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-80" side="top" align="start">
-                                <div className="space-y-4">
-                                    <h4 className="font-semibold">How is this calculated?</h4>
-                                    <p className="text-sm text-muted-foreground">
-                                        The AI starts with a base score of 50 and adjusts it based on a weighted assessment of these key factors for the current month:
-                                    </p>
-                                    <ul className="space-y-2 text-xs text-muted-foreground">
-                                        <li className="font-semibold">Cash Flow (30% weight): Your income vs. expenses.</li>
-                                        <li className="font-semibold">Savings & Goals (25% weight): Your progress towards savings goals.</li>
-                                        <li className="font-semibold text-destructive">Debt-to-Income (-35% weight): Your total debt load relative to income. High-interest debt has the largest negative impact.</li>
-                                        <li className="font-semibold">Budget Adherence (10% weight): How well you stick to your spending limits.</li>
-                                    </ul>
-                                </div>
-                            </PopoverContent>
-                        </Popover>
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                        <span className={`text-5xl font-bold ${getScoreColor(report.wellnessScore)}`}>{report.wellnessScore}</span>
-                        <span className="text-xl text-muted-foreground">/ 100</span>
-                    </div>
-                    <WellnessIcon className={`size-6 mt-2 ${getScoreColor(report.wellnessScore)}`} />
-                </Card>
-            </div>
-
-            <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
-                <div className="space-y-2">
-                    <h3 className="font-semibold text-lg flex items-center gap-2"><PieChart className="size-5 text-primary"/>Budget Analysis</h3>
-                    <p className="text-sm text-muted-foreground">{report.budgetAnalysis}</p>
-                </div>
-                <div className="space-y-2">
-                    <h3 className="font-semibold text-lg flex items-center gap-2"><Target className="size-5 text-primary"/>Goal Analysis</h3>
-                    <p className="text-sm text-muted-foreground">{report.goalAnalysis}</p>
-                </div>
-                <div className="space-y-2">
-                    <h3 className="font-semibold text-lg flex items-center gap-2"><Briefcase className="size-5 text-primary"/>Investment Analysis</h3>
-                    <p className="text-sm text-muted-foreground">{report.investmentAnalysis}</p>
-                </div>
-                <div className="space-y-2">
-                    <h3 className="font-semibold text-lg flex items-center gap-2"><Banknote className="size-5 text-primary"/>Debt Analysis</h3>
-                    <p className="text-sm text-muted-foreground">{report.debtAnalysis}</p>
-                </div>
-            </div>
-
-            <div className="space-y-4">
-                <h3 className="font-semibold text-lg">Key Insights</h3>
-                <div className="grid md:grid-cols-3 gap-4">
-                    {report.keyInsights.map((insight, index) => (
-                        <div key={index} className="flex items-start gap-3 p-3 bg-muted/30 rounded-lg">
-                            <Info className="size-5 mt-1 text-primary"/>
-                            <p className="text-sm text-muted-foreground">{insight}</p>
-                        </div>
-                    ))}
-                </div>
-            </div>
-
-            <div className="space-y-4">
-                <h3 className="font-semibold text-lg">Actionable Advice</h3>
-                <div className="grid md:grid-cols-3 gap-4">
-                    {report.actionableAdvice.map((advice, index) => (
-                        <div key={index} className="flex items-start gap-3 p-3 bg-primary/10 rounded-lg border border-primary/20">
-                            <Target className="size-5 mt-1 text-primary"/>
-                            <p className="text-sm">{advice}</p>
-                        </div>
-                    ))}
-                </div>
-            </div>
-        </div>
-    )
+      <Card className="w-full border-dashed">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-xl">
+            <Landmark className="size-5 text-primary" />
+            Financial Health Score
+          </CardTitle>
+          <CardDescription>
+            Connect an account or import a statement to compute your 0–100
+            deterministic health score.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col items-start justify-between gap-4 rounded-lg bg-muted/30 p-6 sm:flex-row sm:items-center">
+          <div className="space-y-1 text-sm">
+            <p className="font-semibold">No transactions found yet</p>
+            <p className="text-muted-foreground">
+              Head to Accounts to connect the ReBIT AA sandbox, sync bank email
+              alerts, or set up your live SMS webhook.
+            </p>
+          </div>
+          <Button asChild size="sm">
+            <Link href="/accounts">
+              Go to /accounts <ArrowRight className="ml-1.5 size-4" />
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
   }
+
+  const data = healthData ?? fetchedData ?? REFERENCE_HEALTH;
+  const source = propSource ?? (fetchedData ? fetchedSource : 'preview');
+
+  const score = Math.max(
+    0,
+    Math.min(100, Math.round(data.overall_score * 10) / 10)
+  );
+  const { label, stroke, textClass, Icon } = getScoreMeta(score);
+
+  const radius = 54;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - score / 100);
+
+  const pillars = [
+    {
+      name: 'Savings Rate',
+      weight: '30% wt',
+      metric: `${data.savings_rate_pct.toFixed(1)}%`,
+      subScore: Math.round(data.sub_scores.savings),
+      hint: 'Target: ≥ 30% of income saved',
+    },
+    {
+      name: 'Emergency Runway',
+      weight: '30% wt',
+      metric: `${data.emergency_runway_months.toFixed(2)} months`,
+      subScore: Math.round(data.sub_scores.runway),
+      hint: 'Target: ≥ 6 months of essential burn',
+    },
+    {
+      name: 'Debt-to-Income / EMI Load',
+      weight: '25% wt',
+      metric: `${data.dti_pct.toFixed(1)}%`,
+      subScore: Math.round(data.sub_scores.dti),
+      hint: 'Auto-derived from recurring EMIs',
+    },
+    {
+      name: 'Fixed Expense Ratio',
+      weight: '15% wt',
+      metric: `${data.fixed_ratio_pct.toFixed(1)}%`,
+      subScore: Math.round(data.sub_scores.fixed),
+      hint: 'Target: ≤ 40% fixed obligations',
+    },
+  ];
 
   return (
     <Card className="w-full">
-        <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-2xl">
-                <Lightbulb className="text-primary"/>
-                Financial Health Report
-            </CardTitle>
-            <CardDescription>Get a personalized AI analysis of your financial activity for the current month.</CardDescription>
-        </CardHeader>
-        <CardContent className="min-h-[300px] flex items-center justify-center">
-           {isGenerating ? renderGeneratingState() : error ? renderErrorState() : report ? renderReport() : renderInitialState()}
-        </CardContent>
-         <CardFooter>
-            <Button onClick={fetchReport} disabled={isDataLoading || isGenerating}>
-                {isGenerating ? <Loader2 className="mr-2 animate-spin"/> : <Sparkles className="mr-2"/>}
-                {isGenerating ? "Analyzing..." : (report ? "Regenerate Report" : "Generate Report")}
-            </Button>
-            {isDataLoading && <p className="ml-4 text-sm text-muted-foreground">Loading financial data...</p>}
-        </CardFooter>
+      <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <CardTitle className="flex items-center gap-2 text-2xl">
+            <Icon className={`size-6 ${textClass}`} />
+            Financial Health Score
+          </CardTitle>
+          <CardDescription>
+            Deterministic 0–100 score powered by Python ML — transparent formula
+            with zero LLM guesswork.
+          </CardDescription>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge variant={source === 'live' ? 'default' : 'secondary'}>
+            {source === 'live' ? 'Live ML Engine' : 'Preview Mode'}
+          </Badge>
+          <Badge variant="outline" className={textClass}>
+            {label}
+          </Badge>
+        </div>
+      </CardHeader>
+
+      <CardContent className="grid gap-8 md:grid-cols-12 md:items-center">
+        {/* 0-100 Gauge Ring */}
+        <div className="flex flex-col items-center justify-center md:col-span-4">
+          <div className="relative flex size-40 items-center justify-center">
+            <svg className="size-full -rotate-90" viewBox="0 0 128 128">
+              <circle
+                cx="64"
+                cy="64"
+                r={radius}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="12"
+                className="text-muted/40"
+              />
+              <circle
+                cx="64"
+                cy="64"
+                r={radius}
+                fill="none"
+                stroke={stroke}
+                strokeWidth="12"
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                strokeDashoffset={dashOffset}
+              />
+            </svg>
+            <div className="absolute flex flex-col items-center">
+              <span className={`text-4xl font-bold tabular-nums ${textClass}`}>
+                {score.toFixed(1)}
+              </span>
+              <span className="text-xs text-muted-foreground">out of 100</span>
+            </div>
+          </div>
+          <p className="mt-2 text-center text-xs text-muted-foreground">
+            Green ≥ 70 · Amber 45–69 · Red &lt; 45
+          </p>
+        </div>
+
+        {/* 4 Transparent Weighted Pillar Bars */}
+        <div className="grid gap-4 sm:grid-cols-2 md:col-span-8">
+          {pillars.map((pillar) => (
+            <div
+              key={pillar.name}
+              className="space-y-2 rounded-lg border bg-muted/20 p-4"
+            >
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <span className="font-medium">
+                  {pillar.name}{' '}
+                  <span className="text-xs text-muted-foreground">
+                    ({pillar.weight})
+                  </span>
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums">
+                  {pillar.metric}
+                </span>
+              </div>
+              <Progress value={Math.max(0, Math.min(100, pillar.subScore))} />
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>{pillar.hint}</span>
+                <span className="tabular-nums">{pillar.subScore}/100</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </CardContent>
+
+      <CardFooter className="flex flex-wrap gap-2 border-t pt-4">
+        <Button asChild size="sm">
+          <Link href="/simulator">
+            <SlidersHorizontal className="mr-1.5 size-4" />
+            Simulate What-If -&gt;
+          </Link>
+        </Button>
+        <Button asChild variant="outline" size="sm">
+          <Link
+            href={`/chatbot?prompt=${encodeURIComponent(
+              'Audit my Financial Health Score and explain which pillar I should improve first.'
+            )}`}
+          >
+            <Bot className="mr-1.5 size-4" />
+            Audit with AI Advisor
+          </Link>
+        </Button>
+      </CardFooter>
     </Card>
   );
 }

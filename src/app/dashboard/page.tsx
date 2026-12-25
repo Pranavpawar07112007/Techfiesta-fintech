@@ -1,165 +1,814 @@
-
 'use client';
-import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { useRouter } from 'next/navigation';
-import { useEffect, useMemo } from 'react';
-import { Skeleton } from '@/components/ui/skeleton';
-import { collection, query, orderBy } from 'firebase/firestore';
-import { FinancialHealthReport } from '@/components/dashboard/financial-health-report';
-import { SummaryCards } from '@/components/dashboard/summary-cards';
-import RecentTransactions from '@/components/dashboard/recent-transactions';
-import { BudgetSummary } from '@/components/dashboard/budget-summary';
-import { ExpenseDistributionChart } from '@/components/dashboard/expense-distribution-chart';
-import { GoalSummary } from '@/components/dashboard/goal-summary';
-import { InvestmentSummary } from '@/components/dashboard/investment-summary';
-import type { Investment } from '@/app/investments/page';
-import type { Account } from '@/app/accounts/page';
-import { UpcomingBills } from '@/components/dashboard/upcoming-bills';
-import { getMonth, getYear, parseISO } from 'date-fns';
+
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  FinancialHealthReport,
+  type HealthScoreData,
+} from '@/components/dashboard/financial-health-report';
+import {
+  CashflowForecastChart,
+  formatINR,
+  type ForecastPoint,
+} from '@/components/analytics/cashflow-forecast-chart';
+import { WhatIfSimulator } from '@/components/analytics/what-if-simulator';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useToast } from '@/hooks/use-toast';
+import {
+  Calendar,
+  LayoutDashboard,
+  Plus,
+  Scale,
+  SlidersHorizontal,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
 import { AnimatedSection } from '@/components/animated-section';
 
-export interface Transaction {
-  description: string;
-  amount: number;
-  date: string;
+interface UpcomingSubscription {
+  merchant_normalized: string;
+  cadence: string;
+  avg_amount: number;
+  next_due_date?: string;
+}
+
+interface RecentTxnItem {
+  id: string;
+  merchant_normalized: string;
   category: string;
-  userId: string;
+  amount: number;
+  txn_type: 'DEBIT' | 'CREDIT';
+  date: string;
 }
 
-export interface Budget {
-    name: string;
-    limit: number;
-    userId: string;
-}
+const EXPENSE_CATEGORIES = [
+  'Food & Dining',
+  'Groceries',
+  'Transportation',
+  'Shopping & Retail',
+  'Utilities & Services',
+  'Entertainment & Recreation',
+  'Healthcare & Medical',
+  'Housing & Rent',
+  'Other',
+];
 
-export interface Goal {
-    name: string;
-    targetAmount: number;
-    currentAmount: number;
-    userId: string;
-}
+const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Other'];
 
+const QUICK_AMOUNTS = [100, 250, 500, 1000, 2500];
+
+const STORAGE_KEY = 'finsaathi_dashboard_txns_v1';
+
+const PREVIEW_SUBSCRIPTIONS: UpcomingSubscription[] = [
+  {
+    merchant_normalized: 'RENT NOBROKER',
+    cadence: 'monthly',
+    avg_amount: 22000,
+    next_due_date: '2027-01-02',
+  },
+  {
+    merchant_normalized: 'HDFC HOME LOAN EMI',
+    cadence: 'monthly',
+    avg_amount: 15200,
+    next_due_date: '2027-01-05',
+  },
+  {
+    merchant_normalized: 'ZERODHA COIN SIP',
+    cadence: 'monthly',
+    avg_amount: 10000,
+    next_due_date: '2027-01-10',
+  },
+  {
+    merchant_normalized: 'AIRTEL BROADBAND',
+    cadence: 'monthly',
+    avg_amount: 999,
+    next_due_date: '2027-01-14',
+  },
+];
+
+const BASE_BALANCE = 149148;
+const BASE_MONTHLY_INCOME = 85000;
+const BASE_MONTHLY_EXPENSE = 53975;
+
+const PREVIEW_RECENT_TXNS: RecentTxnItem[] = [
+  {
+    id: 'seed-1',
+    merchant_normalized: 'SWIGGY',
+    category: 'Food & Dining',
+    amount: 450,
+    txn_type: 'DEBIT',
+    date: '2026-12-24',
+  },
+  {
+    id: 'seed-2',
+    merchant_normalized: 'BESCOM ELECTRICITY',
+    category: 'Utilities & Services',
+    amount: 2180,
+    txn_type: 'DEBIT',
+    date: '2026-12-22',
+  },
+  {
+    id: 'seed-3',
+    merchant_normalized: 'ZEPTO',
+    category: 'Groceries',
+    amount: 640,
+    txn_type: 'DEBIT',
+    date: '2026-12-21',
+  },
+  {
+    id: 'seed-4',
+    merchant_normalized: 'NETFLIX.COM',
+    category: 'Entertainment & Recreation',
+    amount: 649,
+    txn_type: 'DEBIT',
+    date: '2026-12-18',
+  },
+  {
+    id: 'seed-5',
+    merchant_normalized: 'EMPLOYER NEFT SALARY',
+    category: 'Salary',
+    amount: 85000,
+    txn_type: 'CREDIT',
+    date: '2026-12-01',
+  },
+];
+
+function buildPreviewForecast(startingBalance: number): ForecastPoint[] {
+  const start = new Date();
+  let balP50 = startingBalance;
+  let balP10 = startingBalance;
+  let balP90 = startingBalance;
+  const points: ForecastPoint[] = [];
+
+  for (let d = 1; d <= 60; d++) {
+    const dt = new Date(start);
+    dt.setDate(start.getDate() + d);
+    const day = dt.getDate();
+    const inflow = day === 1 ? 85000 : 0;
+    const schedOut =
+      (day === 2 ? 22000 : 0) +
+      (day === 5 ? 15200 : 0) +
+      (day === 10 ? 10000 : 0) +
+      (day === 14 ? 999 : 0);
+    const v50 = dt.getDay() === 0 || dt.getDay() === 6 ? 1450 : 980;
+    const scale = Math.sqrt(1 + 0.015 * d);
+
+    balP50 += inflow - schedOut - v50;
+    balP10 += inflow - schedOut - (v50 + 380 * scale);
+    balP90 += inflow - schedOut - Math.max(0, v50 - 320 * scale);
+
+    points.push({
+      date: dt.toISOString().slice(0, 10),
+      p10: Math.round(balP10),
+      p50: Math.round(balP50),
+      p90: Math.round(balP90),
+      band: [Math.round(balP10), Math.round(balP90)],
+    });
+  }
+  return points;
+}
 
 export default function DashboardPage() {
-  const { user, isUserLoading } = useUser();
-  const router = useRouter();
-  const firestore = useFirestore();
+  const { toast } = useToast();
+  const [activeTab, setActiveTab] = useState('overview');
+  const [bufferThreshold, setBufferThreshold] = useState(15000);
+  const [healthData, setHealthData] = useState<HealthScoreData | null>(null);
+  const [source, setSource] = useState<'live' | 'preview'>('preview');
+  const [subscriptions, setSubscriptions] = useState<UpcomingSubscription[]>(
+    PREVIEW_SUBSCRIPTIONS
+  );
+
+  // User-added transactions synced with localStorage so KPIs stay updated on refresh
+  const [addedTxns, setAddedTxns] = useState<RecentTxnItem[]>([]);
+  const [remoteForecast, setRemoteForecast] = useState<ForecastPoint[] | null>(
+    null
+  );
+
+  // Add Expense / Transaction modal state
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [txnType, setTxnType] = useState<'DEBIT' | 'CREDIT'>('DEBIT');
+  const [amountInput, setAmountInput] = useState('');
+  const [merchantInput, setMerchantInput] = useState('');
+  const [categoryInput, setCategoryInput] = useState('Food & Dining');
+  const [dateInput, setDateInput] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Load saved user-added transactions on mount
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setAddedTxns(parsed);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
-    if (!isUserLoading && !user) {
-      router.push('/login');
+    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
+    if (!fastapiUrl) return;
+
+    let active = true;
+    async function loadDashboardMl() {
+      try {
+        const [healthRes, fcRes, recRes] = await Promise.all([
+          fetch(`${fastapiUrl}/api/v1/ml/health-score`),
+          fetch(`${fastapiUrl}/api/v1/ml/forecast?horizon=60`),
+          fetch(`${fastapiUrl}/api/v1/ml/recurring`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ lookback_days: 180 }),
+          }),
+        ]);
+
+        if (active && healthRes.ok) {
+          const json: HealthScoreData = await healthRes.json();
+          if (typeof json.overall_score === 'number') {
+            setHealthData(json);
+            setSource('live');
+          }
+        }
+        if (active && fcRes.ok) {
+          const json = await fcRes.json();
+          if (Array.isArray(json.series) && json.series.length > 0) {
+            setRemoteForecast(json.series);
+            if (typeof json.buffer_threshold === 'number') {
+              setBufferThreshold(json.buffer_threshold);
+            }
+          }
+        }
+        if (active && recRes.ok) {
+          const json = await recRes.json();
+          if (Array.isArray(json.items) && json.items.length > 0) {
+            setSubscriptions(json.items);
+          }
+        }
+      } catch {
+        // Stay in clean preview mode when FastAPI isn't running yet.
+      }
     }
-  }, [user, isUserLoading, router]);
+    void loadDashboardMl();
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const transactionsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(
-      collection(firestore, 'users', user.uid, 'transactions'),
-      orderBy('date', 'desc')
-    );
-  }, [user, firestore]);
-  const { data: transactions, isLoading: isLoadingTransactions } = useCollection<Transaction>(transactionsQuery);
-  
-  const accountsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, 'users', user.uid, 'accounts'));
-  }, [user, firestore]);
-  const { data: accounts, isLoading: isLoadingAccounts } = useCollection<Account>(accountsQuery);
+  // Recompute KPI totals live from any added expenses or income
+  const { totalBalance, monthlyIncome, monthlyExpense, monthlyNetFlow } =
+    useMemo(() => {
+      const addedExpense = addedTxns
+        .filter((t) => t.txn_type === 'DEBIT')
+        .reduce((sum, t) => sum + t.amount, 0);
+      const addedIncome = addedTxns
+        .filter((t) => t.txn_type === 'CREDIT')
+        .reduce((sum, t) => sum + t.amount, 0);
 
-  const budgetsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, 'users', user.uid, 'budgets'));
-  }, [user, firestore]);
-  const { data: budgets, isLoading: isLoadingBudgets } = useCollection<Budget>(budgetsQuery);
+      const income = BASE_MONTHLY_INCOME + addedIncome;
+      const expense = BASE_MONTHLY_EXPENSE + addedExpense;
+      const balance = BASE_BALANCE + addedIncome - addedExpense;
+      return {
+        totalBalance: balance,
+        monthlyIncome: income,
+        monthlyExpense: expense,
+        monthlyNetFlow: income - expense,
+      };
+    }, [addedTxns]);
 
-  const goalsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, 'users', user.uid, 'goals'));
-  }, [user, firestore]);
-  const { data: goals, isLoading: isLoadingGoals } = useCollection<Goal>(goalsQuery);
+  const recentTxns = useMemo(
+    () => [...addedTxns, ...PREVIEW_RECENT_TXNS].slice(0, 8),
+    [addedTxns]
+  );
 
-  const investmentsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, 'users', user.uid, 'investments'));
-  }, [user, firestore]);
-  const { data: investments, isLoading: isLoadingInvestments } = useCollection<Investment>(investmentsQuery);
+  const forecastSeries = useMemo(
+    () => remoteForecast ?? buildPreviewForecast(totalBalance),
+    [remoteForecast, totalBalance]
+  );
 
-  const isLoading = isUserLoading || isLoadingTransactions || isLoadingBudgets || isLoadingGoals || isLoadingInvestments || isLoadingAccounts;
+  const handleTypeChange = (nextType: 'DEBIT' | 'CREDIT') => {
+    setTxnType(nextType);
+    setCategoryInput(nextType === 'DEBIT' ? 'Food & Dining' : 'Salary');
+  };
 
-  const currentMonthTransactions = useMemo(() => {
-    if (!transactions) return [];
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
+  const handleAddTransaction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericAmount = Number(amountInput);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      toast({
+        variant: 'destructive',
+        title: 'Enter a valid amount',
+        description: 'Please enter an amount greater than ₹0.',
+      });
+      return;
+    }
 
-    return transactions.filter(t => {
-      const transactionDate = parseISO(t.date);
-      return getYear(transactionDate) === currentYear && getMonth(transactionDate) === currentMonth;
+    const label =
+      merchantInput.trim() ||
+      (txnType === 'DEBIT' ? categoryInput : 'Income Credit');
+
+    const newTxn: RecentTxnItem = {
+      id: `local-${Date.now()}`,
+      merchant_normalized: label.toUpperCase(),
+      category: categoryInput,
+      amount: numericAmount,
+      txn_type: txnType,
+      date: dateInput || new Date().toISOString().slice(0, 10),
+    };
+
+    setIsSaving(true);
+
+    // Sync immediately to UI state + localStorage
+    const nextAdded = [newTxn, ...addedTxns];
+    setAddedTxns(nextAdded);
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextAdded));
+    } catch {
+      // Ignore storage errors
+    }
+
+    // Best-effort sync to FastAPI backend when configured
+    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
+    if (fastapiUrl) {
+      try {
+        await fetch(`${fastapiUrl}/api/v1/transactions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            amount: numericAmount,
+            merchant_raw: label,
+            txn_type: txnType,
+            mode: 'UPI',
+            category: categoryInput,
+            txn_timestamp: `${newTxn.date}T12:00:00Z`,
+          }),
+        });
+      } catch {
+        // Already synced locally
+      }
+    }
+
+    setIsSaving(false);
+    setIsAddOpen(false);
+    setAmountInput('');
+    setMerchantInput('');
+
+    toast({
+      title:
+        txnType === 'DEBIT'
+          ? `Added ${formatINR(numericAmount)} expense`
+          : `Added ${formatINR(numericAmount)} income`,
+      description: 'Your total balance and monthly summary have been updated.',
     });
-  }, [transactions]);
+  };
 
-
-  if (isLoading || !user) {
-    return (
-        <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
-          <Skeleton className="h-64 w-full" />
-           <div className="grid gap-4 md:grid-cols-3">
-             <Skeleton className="h-32 w-full" />
-             <Skeleton className="h-32 w-full" />
-             <Skeleton className="h-32 w-full" />
-           </div>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-7">
-            <div className="lg:col-span-4">
-              <Skeleton className="h-96 w-full" />
-            </div>
-            <div className="lg:col-span-3">
-              <Skeleton className="h-96 w-full" />
-            </div>
-          </div>
-        </main>
-    );
-  }
-
-  const expenseTransactions = currentMonthTransactions.filter(t => t.amount < 0) || [];
+  const categories =
+    txnType === 'DEBIT' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
 
   return (
-    <>
-      <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
-        <AnimatedSection>
+    <main className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-8">
+      <Tabs
+        value={activeTab}
+        onValueChange={setActiveTab}
+        className="w-full space-y-6"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
+              <Badge variant={source === 'live' ? 'default' : 'secondary'}>
+                {source === 'live' ? 'Live FastAPI' : 'Preview Mode'}
+              </Badge>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Track your financial health, upcoming balance, and test big
+              decisions before you spend.
+            </p>
+          </div>
+          <TabsList className="grid w-full grid-cols-3 sm:w-auto">
+            <TabsTrigger value="overview" className="gap-1.5">
+              <LayoutDashboard className="size-4" />
+              <span className="hidden sm:inline">Overview</span>
+              <span className="sm:hidden">Home</span>
+            </TabsTrigger>
+            <TabsTrigger value="forecast" className="gap-1.5">
+              <TrendingUp className="size-4" />
+              <span className="hidden sm:inline">Future Balance</span>
+              <span className="sm:hidden">Forecast</span>
+            </TabsTrigger>
+            <TabsTrigger value="simulator" className="gap-1.5">
+              <SlidersHorizontal className="size-4" />
+              <span className="hidden sm:inline">What-If Simulator</span>
+              <span className="sm:hidden">What-If</span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        {/* Tab 1: Overview */}
+        <TabsContent value="overview" className="mt-0 space-y-6">
+          {/* Top KPI Summary Cards */}
+          <AnimatedSection>
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">
+                    Total Net Balance
+                  </CardTitle>
+                  <Wallet className="size-4 text-muted-foreground" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold tabular-nums">
+                    {formatINR(totalBalance)}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Across linked accounts
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">
+                    Monthly Income
+                  </CardTitle>
+                  <TrendingUp className="size-4 text-muted-foreground" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold tabular-nums">
+                    {formatINR(monthlyIncome)}
+                  </div>
+                  <p className="text-xs text-muted-foreground">Current month</p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">
+                    Monthly Expense
+                  </CardTitle>
+                  <TrendingDown className="size-4 text-muted-foreground" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold tabular-nums text-destructive">
+                    {formatINR(monthlyExpense)}
+                  </div>
+                  <p className="text-xs text-muted-foreground">Current month</p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">
+                    Monthly Net Flow
+                  </CardTitle>
+                  <Scale className="size-4 text-muted-foreground" />
+                </CardHeader>
+                <CardContent>
+                  <div
+                    className={`text-2xl font-bold tabular-nums ${
+                      monthlyNetFlow < 0
+                        ? 'text-destructive'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {monthlyNetFlow >= 0 ? '+' : ''}
+                    {formatINR(monthlyNetFlow)}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Income minus expenses
+                  </p>
+                </CardContent>
+              </Card>
+            </div>
+          </AnimatedSection>
+
+          {/* Quick Add Expense Bar with Compact In-Window Modal */}
+          <AnimatedSection delay={0.05}>
+            <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5 text-sm">
+                <p className="font-semibold text-foreground">
+                  Quick Add Expense
+                </p>
+                <p className="text-muted-foreground">
+                  Log any spend or income — your balance, monthly expenses, and
+                  forecast update instantly.
+                </p>
+              </div>
+
+              <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
+                <DialogTrigger asChild>
+                  <Button size="sm" className="shrink-0 gap-1.5">
+                    <Plus className="size-4" />
+                    Add Expense
+                  </Button>
+                </DialogTrigger>
+
+                <DialogContent className="sm:max-w-[440px]">
+                  <DialogHeader>
+                    <DialogTitle>Add Transaction</DialogTitle>
+                    <DialogDescription>
+                      Quickly record an expense or income. Your dashboard totals
+                      sync automatically.
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <form onSubmit={handleAddTransaction} className="space-y-4">
+                    {/* Expense / Income Toggle */}
+                    <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-1">
+                      <button
+                        type="button"
+                        onClick={() => handleTypeChange('DEBIT')}
+                        className={`rounded-md py-1.5 text-sm font-medium transition-colors ${
+                          txnType === 'DEBIT'
+                            ? 'bg-background text-destructive shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        Expense
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTypeChange('CREDIT')}
+                        className={`rounded-md py-1.5 text-sm font-medium transition-colors ${
+                          txnType === 'CREDIT'
+                            ? 'bg-background text-emerald-600 shadow-sm dark:text-emerald-400'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        Income
+                      </button>
+                    </div>
+
+                    {/* Amount + Quick Presets */}
+                    <div className="space-y-2">
+                      <Label htmlFor="quick-amount">Amount (₹)</Label>
+                      <Input
+                        id="quick-amount"
+                        type="number"
+                        min={1}
+                        step="any"
+                        placeholder="e.g. 450"
+                        value={amountInput}
+                        onChange={(e) => setAmountInput(e.target.value)}
+                        required
+                        autoFocus
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {QUICK_AMOUNTS.map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setAmountInput(String(amt))}
+                            className="rounded-full border bg-muted/40 px-2.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          >
+                            +{formatINR(amt)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Merchant / Description */}
+                    <div className="space-y-2">
+                      <Label htmlFor="quick-merchant">
+                        Description / Merchant
+                      </Label>
+                      <Input
+                        id="quick-merchant"
+                        placeholder={
+                          txnType === 'DEBIT'
+                            ? 'e.g. Swiggy, Metro, Coffee'
+                            : 'e.g. Freelance, Bonus'
+                        }
+                        value={merchantInput}
+                        onChange={(e) => setMerchantInput(e.target.value)}
+                      />
+                    </div>
+
+                    {/* Category & Date */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="quick-category">Category</Label>
+                        <Select
+                          value={categoryInput}
+                          onValueChange={setCategoryInput}
+                        >
+                          <SelectTrigger id="quick-category">
+                            <SelectValue placeholder="Category" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {categories.map((cat) => (
+                              <SelectItem key={cat} value={cat}>
+                                {cat}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="quick-date">Date</Label>
+                        <Input
+                          id="quick-date"
+                          type="date"
+                          value={dateInput}
+                          onChange={(e) => setDateInput(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <DialogFooter className="pt-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setIsAddOpen(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" disabled={isSaving}>
+                        {txnType === 'DEBIT' ? 'Save Expense' : 'Save Income'}
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                </DialogContent>
+              </Dialog>
+            </div>
+          </AnimatedSection>
+
+          {/* 0-100 Deterministic Financial Health Score */}
+          <AnimatedSection delay={0.1}>
             <FinancialHealthReport
-                transactions={transactions || []}
-                budgets={budgets || []}
-                goals={goals || []}
+              transactionCount={recentTxns.length}
+              healthData={healthData}
+              source={source}
             />
-        </AnimatedSection>
-        <AnimatedSection delay={0.1}>
-            <SummaryCards transactions={transactions} accounts={accounts} isLoading={isLoading} />
-        </AnimatedSection>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-7">
-          <AnimatedSection delay={0.2} className="lg:col-span-4">
-            <RecentTransactions />
           </AnimatedSection>
-          <AnimatedSection delay={0.3} className="lg:col-span-3">
-             <ExpenseDistributionChart transactions={expenseTransactions} isLoading={isLoadingTransactions} />
+
+          {/* Compact 60-Day Forecast Preview */}
+          <AnimatedSection delay={0.15}>
+            <Card>
+              <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <CardTitle>Where Your Balance Is Heading</CardTitle>
+                  <CardDescription>
+                    A simple look at your expected bank balance over the next 2
+                    months.
+                  </CardDescription>
+                </div>
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/simulator">Simulate What-If -&gt;</Link>
+                </Button>
+              </CardHeader>
+              <CardContent>
+                <CashflowForecastChart
+                  data={forecastSeries}
+                  bufferThreshold={bufferThreshold}
+                  heightClassName="h-[280px]"
+                />
+              </CardContent>
+            </Card>
           </AnimatedSection>
-        </div>
-         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <AnimatedSection delay={0.4}>
-              <BudgetSummary budgets={budgets || []} transactions={transactions || []} isLoading={isLoadingBudgets || isLoadingTransactions} />
-            </AnimatedSection>
-            <AnimatedSection delay={0.5}>
-              <GoalSummary goals={goals || []} isLoading={isLoadingGoals} />
-            </AnimatedSection>
-            <AnimatedSection delay={0.6}>
-              <InvestmentSummary investments={investments || []} isLoading={isLoadingInvestments} />
-            </AnimatedSection>
-        </div>
-         <div className="grid grid-cols-1 gap-4">
-            <AnimatedSection delay={0.7}>
-              <UpcomingBills transactions={transactions || []} isLoading={isLoadingTransactions} />
-            </AnimatedSection>
-        </div>
-      </main>
-    </>
+
+          {/* Upcoming Bills & Recent Transactions */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Card className="lg:col-span-5">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-lg">
+                  <Calendar className="size-4 text-primary" />
+                  Upcoming Bills
+                </CardTitle>
+                <CardDescription>
+                  Detected recurring payments &amp; EMIs.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {subscriptions.map((sub) => (
+                  <div
+                    key={sub.merchant_normalized}
+                    className="flex items-center justify-between rounded-lg border p-3 text-sm"
+                  >
+                    <div>
+                      <p className="font-medium">{sub.merchant_normalized}</p>
+                      <p className="text-xs capitalize text-muted-foreground">
+                        {sub.cadence}
+                        {sub.next_due_date ? ` · due ${sub.next_due_date}` : ''}
+                      </p>
+                    </div>
+                    <span className="font-semibold tabular-nums">
+                      {formatINR(sub.avg_amount)}
+                    </span>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-7">
+              <CardHeader className="flex flex-row items-center justify-between">
+                <div>
+                  <CardTitle className="text-lg">Recent Transactions</CardTitle>
+                  <CardDescription>
+                    Latest categorized activity.
+                  </CardDescription>
+                </div>
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/transactions">View All</Link>
+                </Button>
+              </CardHeader>
+              <CardContent className="space-y-2.5">
+                {recentTxns.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm"
+                  >
+                    <div>
+                      <p className="font-medium">{tx.merchant_normalized}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {tx.category} · {tx.date}
+                      </p>
+                    </div>
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        tx.txn_type === 'CREDIT'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : ''
+                      }`}
+                    >
+                      {tx.txn_type === 'CREDIT' ? '+' : '-'}
+                      {formatINR(tx.amount)}
+                    </span>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        {/* Tab 2: Future Balance */}
+        <TabsContent value="forecast" className="mt-0 space-y-6">
+          <Card>
+            <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle>Future Balance Projection</CardTitle>
+                <CardDescription>
+                  Based on your usual spending, salary, and upcoming recurring
+                  bills.
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setActiveTab('simulator')}
+              >
+                <SlidersHorizontal className="mr-1.5 size-4" />
+                Simulate What-If -&gt;
+              </Button>
+            </CardHeader>
+            <CardContent>
+              <CashflowForecastChart
+                data={forecastSeries}
+                bufferThreshold={bufferThreshold}
+                heightClassName="h-[380px]"
+              />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Tab 3: What-If Simulator */}
+        <TabsContent value="simulator" className="mt-0">
+          <WhatIfSimulator />
+        </TabsContent>
+      </Tabs>
+    </main>
   );
 }

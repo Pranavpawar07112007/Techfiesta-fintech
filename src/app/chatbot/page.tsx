@@ -1,8 +1,7 @@
-
 'use client';
 
-import { useActionState, useEffect, useState, useRef, useMemo } from 'react';
-import { getChatbotResponseAction } from './actions';
+import { useEffect, useState, useRef, useMemo, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -13,40 +12,38 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Bot, User, Send, Loader2, AlertTriangle, Sparkles, Mic, MicOff } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import {
-  useUser,
-  useFirestore,
-  useCollection,
-  useMemoFirebase,
-  useDoc,
-} from '@/firebase';
-import { useRouter } from 'next/navigation';
+  Bot,
+  User,
+  Send,
+  Loader2,
+  AlertTriangle,
+  Sparkles,
+  Mic,
+  MicOff,
+} from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { collection, query, limit, orderBy, doc } from 'firebase/firestore';
-import type { Transaction, Budget, Goal } from '@/app/page';
-import type { Account } from '@/app/accounts/page';
-import type { Investment } from '@/app/investments/page';
-import type { Debt } from '@/app/debts/page';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { AnimatedSection } from '@/components/animated-section';
-import { getMarketNews, type MarketNewsItem } from '@/services/finnhub';
-
-
-const initialState = {
-  response: null,
-  error: null,
-};
 
 interface Message {
   role: 'user' | 'model';
   content: string;
+  toolsInvoked?: string[];
+  isError?: boolean;
 }
 
-// SpeechRecognition type declaration for window
+const QUICK_PROMPTS = [
+  'Audit my 0-100 Financial Health Score',
+  'Why did my Food & Dining spend drift?',
+  'Can I afford a ₹25,000 car EMI + ₹60,000 trip next month?',
+  'Which recurring commitments take the biggest bite of my salary?',
+];
+
 declare global {
   interface Window {
     SpeechRecognition: any;
@@ -54,65 +51,64 @@ declare global {
   }
 }
 
-export default function ChatbotPage() {
-  const [state, formAction, isSubmitting] = useActionState(
-    getChatbotResponseAction,
-    initialState
-  );
-
-  const { user, isUserLoading } = useUser();
-  const router = useRouter();
-  const firestore = useFirestore();
-  const formRef = useRef<HTMLFormElement>(null);
+function ChatbotContent() {
+  const searchParams = useSearchParams();
   const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
 
+  const [inputValue, setInputValue] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [source, setSource] = useState<'live' | 'preview'>('preview');
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'model',
-      content: "<p>Hello! I'm FinSaathi, your personal financial assistant. How can I help you today?</p>",
+      content:
+        'Hello! I am your tool-grounded FinSaathi AI Advisor. Every ₹ figure I share comes from deterministic Python ML tools — pick a quick prompt above or ask any affordability question below.',
+      toolsInvoked: [],
     },
   ]);
-  
+
   const { toast } = useToast();
   const [isListening, setIsListening] = useState(false);
-  const [marketNews, setMarketNews] = useState<MarketNewsItem[]>([]);
-  const [isLoadingNews, setIsLoadingNews] = useState(true);
 
-  // --- Speech Recognition Logic ---
+  // Pre-fill input when deep-linked from /simulator or /dashboard
   useEffect(() => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const promptParam = searchParams.get('prompt');
+    if (promptParam) {
+      setInputValue(promptParam);
+    }
+  }, [searchParams]);
+
+  // Speech recognition setup
+  useEffect(() => {
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
       recognitionRef.current = new SpeechRecognition();
       recognitionRef.current.continuous = true;
       recognitionRef.current.interimResults = true;
-      recognitionRef.current.lang = 'en-US';
+      recognitionRef.current.lang = 'en-IN';
 
       recognitionRef.current.onresult = (event: any) => {
         const transcript = Array.from(event.results)
           .map((result: any) => result[0])
           .map((result) => result.transcript)
           .join('');
-        if (inputRef.current) {
-          inputRef.current.value = transcript;
-        }
+        setInputValue(transcript);
       };
-      
+
       recognitionRef.current.onerror = (event: any) => {
-        console.error('Speech recognition error:', event.error);
         setIsListening(false);
         toast({
           variant: 'destructive',
           title: 'Voice Error',
-          description: `An error occurred: ${event.error}. Please try again.`,
+          description: `Speech recognition error: ${event.error}.`,
         });
       };
-      
+
       recognitionRef.current.onend = () => {
         setIsListening(false);
       };
-
     }
   }, [toast]);
 
@@ -125,7 +121,6 @@ export default function ChatbotPage() {
       });
       return;
     }
-
     if (isListening) {
       recognitionRef.current.stop();
     } else {
@@ -134,263 +129,247 @@ export default function ChatbotPage() {
     setIsListening(!isListening);
   };
 
-
-  // --- Data Fetching ---
   useEffect(() => {
-    async function fetchNews() {
-      setIsLoadingNews(true);
-      const { news, error } = await getMarketNews('general');
-      if (error) {
-          // The error is logged by the service, no need to log it here again.
+    if (scrollAreaRef.current) {
+      const viewport = scrollAreaRef.current.querySelector(
+        '[data-radix-scroll-area-viewport]'
+      );
+      if (viewport) {
+        viewport.scrollTop = viewport.scrollHeight;
       }
-      setMarketNews(news.slice(0, 5)); // Get top 5 news items for context
-      setIsLoadingNews(false);
     }
-    fetchNews();
-  }, []);
+  }, [messages, isSubmitting]);
 
-  const transactionsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(
-      collection(firestore, `users/${user.uid}/transactions`),
-      orderBy('date', 'desc'),
-      limit(50)
-    );
-  }, [user, firestore]);
-  const { data: transactions, isLoading: isLoadingTransactions } =
-    useCollection<Transaction>(transactionsQuery);
-
-  const budgetsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, 'users', user.uid, 'budgets'));
-  }, [user, firestore]);
-  const { data: budgets, isLoading: isLoadingBudgets } =
-    useCollection<Budget>(budgetsQuery);
-
-  const goalsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, 'users', user.uid, 'goals'));
-  }, [user, firestore]);
-  const { data: goals, isLoading: isLoadingGoals } = useCollection<Goal>(
-    goalsQuery
+  const history = useMemo(
+    () =>
+      messages
+        .filter((_, idx) => idx > 0)
+        .reduce((acc, msg) => {
+          if (msg.role === 'user') {
+            acc.push({ user: msg.content, model: '' });
+          } else if (acc.length > 0) {
+            acc[acc.length - 1].model = msg.content.replace(/<[^>]*>?/gm, '');
+          }
+          return acc;
+        }, [] as { user: string; model: string }[]),
+    [messages]
   );
 
-  const accountsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, 'users', user.uid, 'accounts'));
-  }, [user, firestore]);
-  const { data: accounts, isLoading: isLoadingAccounts } =
-    useCollection<Account>(accountsQuery);
+  const sendMessage = async (rawMessage: string) => {
+    const trimmed = rawMessage.trim();
+    if (!trimmed || isSubmitting) return;
 
-  const investmentsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, 'users', user.uid, 'investments'));
-  }, [user, firestore]);
-  const { data: investments, isLoading: isLoadingInvestments } =
-    useCollection<Investment>(investmentsQuery);
+    setMessages((prev) => [...prev, { role: 'user', content: trimmed }]);
+    setInputValue('');
+    setIsSubmitting(true);
 
-  const debtsQuery = useMemoFirebase(() => {
-    if (!user) return null;
-    return query(collection(firestore, `users/${user.uid}/debts`));
-  }, [user, firestore]);
-  const { data: debts, isLoading: isLoadingDebts } = useCollection<Debt>(debtsQuery);
+    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
 
-  const userProfileRef = useMemoFirebase(() => {
-    if (!user) return null;
-    return doc(firestore, 'users', user.uid, 'profile', user.uid);
-  }, [user, firestore]);
-  const { data: userProfile, isLoading: isProfileLoading } =
-    useDoc(userProfileRef);
-
-  const isDataLoading =
-    isUserLoading ||
-    isLoadingTransactions ||
-    isLoadingBudgets ||
-    isLoadingGoals ||
-    isLoadingAccounts ||
-    isLoadingInvestments ||
-    isLoadingDebts ||
-    isProfileLoading ||
-    isLoadingNews;
-
-  const financialContext = useMemo(() => {
-     if (isDataLoading) return "Data is still loading.";
-     const budgetSummary = budgets?.map(b => {
-        const spent = transactions?.filter(t => t.category === b.name && t.amount < 0)
-                                   .reduce((acc, t) => acc + Math.abs(t.amount), 0) || 0;
-        return { name: b.name, limit: b.limit, spent };
-    });
-     return JSON.stringify({
-        userProfile,
-        accounts,
-        transactions: transactions?.slice(0, 50), // Limit context size
-        budgets: budgetSummary,
-        goals,
-        investments,
-        debts,
-        marketNews,
-     }, null, 2);
-  }, [isDataLoading, userProfile, accounts, transactions, budgets, goals, investments, debts, marketNews]);
-  
-  // --- Effects ---
-  useEffect(() => {
-    if (!isUserLoading && !user) {
-      router.push('/login');
-    }
-  }, [user, isUserLoading, router]);
-
-  useEffect(() => {
-    if (state.response) {
-      setMessages((prev) => [
-        ...prev,
-        { role: 'model', content: state.response! },
-      ]);
-    } else if (state.error) {
-      setMessages((prev) => [
-        ...prev,
-        { role: 'model', content: `<p>Sorry, something went wrong: ${state.error}</p>` },
-      ]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.response, state.error]);
-  
-   useEffect(() => {
-    if (scrollAreaRef.current) {
-        const viewport = scrollAreaRef.current.querySelector('[data-radix-scroll-area-viewport]');
-        if (viewport) {
-             viewport.scrollTop = viewport.scrollHeight;
+    // 1. Primary path: tool-grounded Python FastAPI endpoint (POST /api/v1/chat)
+    if (fastapiUrl) {
+      try {
+        const res = await fetch(`${fastapiUrl}/api/v1/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: trimmed,
+            history,
+          }),
+        });
+        if (res.ok) {
+          const data: { reply: string; tools_invoked?: string[] } =
+            await res.json();
+          setSource('live');
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: 'model',
+              content: data.reply,
+              toolsInvoked: Array.isArray(data.tools_invoked)
+                ? data.tools_invoked
+                : [],
+            },
+          ]);
+          setIsSubmitting(false);
+          return;
         }
+      } catch {
+        // Fall through to deterministic preview below when FastAPI is offline.
+      }
     }
-  }, [messages]);
 
-
-  if (isDataLoading) {
-    return (
-      <div className="flex min-h-screen w-full flex-col">
-        <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
-          <Skeleton className="h-[80vh] w-full" />
-        </main>
-      </div>
-    );
-  }
-
-  const history = messages
-      .filter((m) => m.role !== 'model' || !m.content.startsWith('Hello!'))
-      .reduce((acc, msg) => {
-        if (msg.role === 'user') {
-          acc.push({ user: msg.content, model: '' });
-        } else if (acc.length > 0) {
-          // Strip HTML tags for the history sent to the AI
-          acc[acc.length - 1].model = msg.content.replace(/<[^>]*>?/gm, '');
-        }
-        return acc;
-      }, [] as { user: string; model: string }[]);
+    // 2. Clear error state if backend is unreachable or busy
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: 'model',
+        content:
+          'Sorry, the AI Advisor is taking a moment to respond right now. Please try sending your message again.',
+        isError: true,
+      },
+    ]);
+    setIsSubmitting(false);
+  };
 
   return (
     <div className="flex min-h-screen w-full flex-col">
       <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         <AnimatedSection>
-        <Card className="flex flex-col h-[85vh]">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Sparkles className="text-primary" /> Financial Chatbot
-            </CardTitle>
-            <CardDescription>
-              Ask FinSaathi anything about your finances. Click the mic to use your voice.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex-1 overflow-hidden">
-            <ScrollArea className="h-full" ref={scrollAreaRef}>
-              <div className="space-y-6 pr-4">
-                {messages.map((msg, index) => (
-                  <div
-                    key={index}
-                    className={cn(
-                      'flex items-start gap-3',
-                      msg.role === 'user' && 'justify-end'
-                    )}
+          <Card className="flex h-[85vh] flex-col">
+            <CardHeader className="space-y-3 border-b pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <Sparkles className="text-primary" />
+                    FinSaathi AI Advisor
+                  </CardTitle>
+                  <CardDescription>
+                    Unified tool-grounded advisor powered by Python ML — zero
+                    raw PII sent to Gemini, zero LLM arithmetic.
+                  </CardDescription>
+                </div>
+                <Badge variant={source === 'live' ? 'default' : 'secondary'}>
+                  {source === 'live' ? 'Live FastAPI' : 'Preview Mode'}
+                </Badge>
+              </div>
+              {/* 4 Proactive Quick-Action Chips (replaces pruned /advice page) */}
+              <div className="flex flex-wrap gap-2">
+                {QUICK_PROMPTS.map((prompt) => (
+                  <Button
+                    key={prompt}
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={isSubmitting}
+                    onClick={() => void sendMessage(prompt)}
+                    className="h-auto whitespace-normal py-1.5 text-left text-xs"
                   >
-                    {msg.role === 'model' && (
-                      <Avatar className="size-8 border">
-                        <AvatarFallback><Bot /></AvatarFallback>
-                      </Avatar>
-                    )}
+                    {prompt}
+                  </Button>
+                ))}
+              </div>
+            </CardHeader>
+
+            <CardContent className="flex-1 overflow-hidden pt-4">
+              <ScrollArea className="h-full" ref={scrollAreaRef}>
+                <div className="space-y-6 pr-4">
+                  {messages.map((msg, index) => (
                     <div
+                      key={index}
                       className={cn(
-                        'max-w-md rounded-lg px-4 py-3 text-sm',
-                        msg.role === 'user'
-                          ? 'bg-primary text-primary-foreground'
-                          : 'bg-muted',
-                        msg.content.includes('Sorry, something went wrong') && 'bg-destructive/10 text-destructive'
+                        'flex items-start gap-3',
+                        msg.role === 'user' && 'justify-end'
                       )}
                     >
-                      {msg.content.includes('Sorry, something went wrong') ? (
-                        <div className="flex items-start gap-2">
-                           <AlertTriangle className="size-4 mt-0.5"/>
-                           <div className="chatbot-response" dangerouslySetInnerHTML={{ __html: msg.content }} />
+                      {msg.role === 'model' && (
+                        <Avatar className="size-8 border">
+                          <AvatarFallback>
+                            <Bot className="size-4" />
+                          </AvatarFallback>
+                        </Avatar>
+                      )}
+                      <div className="flex max-w-xl flex-col gap-2">
+                        <div
+                          className={cn(
+                            'rounded-lg px-4 py-3 text-sm',
+                            msg.role === 'user'
+                              ? 'bg-primary text-primary-foreground'
+                              : 'bg-muted',
+                            msg.isError && 'bg-destructive/10 text-destructive'
+                          )}
+                        >
+                          {msg.isError ? (
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                              <p>{msg.content}</p>
+                            </div>
+                          ) : msg.content.includes('<') ? (
+                            <div
+                              className="chatbot-response"
+                              dangerouslySetInnerHTML={{ __html: msg.content }}
+                            />
+                          ) : (
+                            <p className="whitespace-pre-wrap">{msg.content}</p>
+                          )}
                         </div>
-                      ) : (
-                        <div className="chatbot-response" dangerouslySetInnerHTML={{ __html: msg.content }} />
+                      </div>
+                      {msg.role === 'user' && (
+                        <Avatar className="size-8 border">
+                          <AvatarFallback>
+                            <User className="size-4" />
+                          </AvatarFallback>
+                        </Avatar>
                       )}
                     </div>
-                     {msg.role === 'user' && (
-                      <Avatar className="size-8 border">
-                         <AvatarImage src={user?.photoURL ?? undefined} />
-                         <AvatarFallback><User /></AvatarFallback>
-                      </Avatar>
-                    )}
-                  </div>
-                ))}
-                {isSubmitting && (
+                  ))}
+                  {isSubmitting && (
                     <div className="flex items-start gap-3">
-                        <Avatar className="size-8 border">
-                            <AvatarFallback><Bot /></AvatarFallback>
-                        </Avatar>
-                        <div className="max-w-md rounded-lg px-4 py-3 text-sm bg-muted flex items-center gap-2">
-                            <Loader2 className="size-4 animate-spin"/>
-                            <span>FinSaathi is thinking...</span>
-                        </div>
+                      <Avatar className="size-8 border">
+                        <AvatarFallback>
+                          <Bot className="size-4" />
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="flex max-w-md items-center gap-2 rounded-lg bg-muted px-4 py-3 text-sm">
+                        <Loader2 className="size-4 animate-spin" />
+                        <span>Consulting Python ML tools...</span>
+                      </div>
                     </div>
-                )}
-              </div>
-            </ScrollArea>
-          </CardContent>
-          <CardFooter className="pt-6 border-t">
-            <form
-              ref={formRef}
-              action={(formData: FormData) => {
-                  const message = formData.get('message') as string;
-                  if (!message.trim()) return;
-                  
-                  setMessages((prev) => [...prev, { role: 'user', content: message }]);
-                  formAction(formData);
-                  
-                  if(inputRef.current) {
-                    inputRef.current.value = '';
-                  }
-              }}
-              className="flex w-full items-center gap-2"
-            >
-              <Input
-                ref={inputRef}
-                name="message"
-                placeholder="Ask about your spending, or click the mic..."
-                autoComplete="off"
-                disabled={isSubmitting}
-              />
-              <input type="hidden" name="history" value={JSON.stringify(history)} />
-              <input type="hidden" name="financialContext" value={financialContext} />
-              <Button type="button" size="icon" variant={isListening ? 'destructive' : 'outline'} onClick={handleToggleListening} disabled={isSubmitting}>
-                {isListening ? <MicOff /> : <Mic />}
-              </Button>
-              <Button type="submit" size="icon" disabled={isSubmitting}>
-                {isSubmitting ? <Loader2 className="animate-spin" /> : <Send />}
-              </Button>
-            </form>
-          </CardFooter>
-        </Card>
+                  )}
+                </div>
+              </ScrollArea>
+            </CardContent>
+
+            <CardFooter className="border-t pt-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendMessage(inputValue);
+                }}
+                className="flex w-full items-center gap-2"
+              >
+                <Input
+                  value={inputValue}
+                  onChange={(e) => setInputValue(e.target.value)}
+                  placeholder="Ask about affordability, health score, or spending drift..."
+                  autoComplete="off"
+                  disabled={isSubmitting}
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant={isListening ? 'destructive' : 'outline'}
+                  onClick={handleToggleListening}
+                  disabled={isSubmitting}
+                  aria-label="Toggle voice input"
+                >
+                  {isListening ? <MicOff /> : <Mic />}
+                </Button>
+                <Button type="submit" size="icon" disabled={isSubmitting}>
+                  {isSubmitting ? (
+                    <Loader2 className="animate-spin" />
+                  ) : (
+                    <Send />
+                  )}
+                </Button>
+              </form>
+            </CardFooter>
+          </Card>
         </AnimatedSection>
       </main>
     </div>
+  );
+}
+
+export default function ChatbotPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen w-full flex-col p-4 md:p-8">
+          <Skeleton className="h-[80vh] w-full" />
+        </div>
+      }
+    >
+      <ChatbotContent />
+    </Suspense>
   );
 }

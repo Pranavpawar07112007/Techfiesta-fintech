@@ -1,56 +1,62 @@
 'use server';
 
-import {
-  chatWithFinSaathi,
-  type ChatInput,
-} from '@/ai/flows/financial-chatbot-flow';
-import { z } from 'zod';
+export interface ChatHistoryTurn {
+  user: string;
+  model: string;
+}
 
-const formSchema = z.object({
-  message: z.string().min(1, 'Message cannot be empty.'),
-  history: z.string().optional(), // JSON string of the history
-  financialContext: z.string().optional(),
-});
+export interface ChatAdvisorResponse {
+  reply?: string;
+  tools_invoked?: string[];
+  error?: string;
+}
 
-type State = {
-  response?: string | null;
-  error?: string | null;
-};
+/**
+ * Clean FastAPI proxy action for POST /api/v1/chat (zero Firebase/Genkit imports).
+ * Client components normally call FastAPI directly with the user's Bearer JWT;
+ * this Server Action acts as a safe server-side fallback during development.
+ */
+export async function sendAdvisorMessageAction(
+  message: string,
+  history: ChatHistoryTurn[] = []
+): Promise<ChatAdvisorResponse> {
+  const trimmed = message.trim();
+  if (!trimmed) {
+    return { error: 'Message cannot be empty.' };
+  }
 
-export async function getChatbotResponseAction(
-  prevState: State,
-  formData: FormData
-): Promise<State> {
-  const validatedFields = formSchema.safeParse({
-    message: formData.get('message'),
-    history: formData.get('history'),
-    financialContext: formData.get('financialContext'),
-  });
-
-  if (!validatedFields.success) {
+  const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
+  if (!fastapiUrl) {
     return {
-      error: 'Invalid submission. Please try again.',
+      error:
+        'FastAPI backend URL is not configured (set NEXT_PUBLIC_FASTAPI_URL).',
     };
   }
 
-  const { message, history, financialContext } = validatedFields.data;
-
   try {
-    const parsedHistory = history ? JSON.parse(history) : [];
-    const input: ChatInput = {
-      message,
-      history: parsedHistory,
-      financialContext:
-        financialContext || 'No financial data provided to the chatbot.',
-    };
+    const res = await fetch(`${fastapiUrl}/api/v1/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: trimmed, history }),
+      cache: 'no-store',
+    });
 
-    const result = await chatWithFinSaathi(input);
-    return { response: result.response };
-  } catch (error) {
-    console.error('AI Error in getChatbotResponseAction:', error);
+    if (!res.ok) {
+      const text = await res.text();
+      return { error: text || `AI Advisor returned HTTP ${res.status}.` };
+    }
+
+    const data: { reply?: string; tools_invoked?: string[] } = await res.json();
+    return {
+      reply: data.reply || 'No response returned by AI Advisor.',
+      tools_invoked: Array.isArray(data.tools_invoked)
+        ? data.tools_invoked
+        : [],
+    };
+  } catch {
     return {
       error:
-        'Failed to get a response from the AI. The service may be temporarily unavailable.',
+        'Could not reach the Python FastAPI AI Advisor. Please verify backend is running on port 8000.',
     };
   }
 }

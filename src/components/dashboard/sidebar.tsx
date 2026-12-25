@@ -18,6 +18,7 @@ import {
   AreaChart,
   ShieldCheck,
   Newspaper,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { SheetClose } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -28,6 +29,7 @@ const menuItems = [
   { href: '/transactions', label: 'Transactions', icon: ArrowRightLeft },
   { href: '/subscriptions', label: 'Subscriptions', icon: Repeat },
   { href: '/analytics', label: 'Analytics', icon: AreaChart },
+  { href: '/simulator', label: 'What-If Simulator', icon: SlidersHorizontal },
   { href: '/budgets', label: 'Budgets', icon: PieChart },
   { href: '/accounts', label: 'Accounts', icon: Landmark },
   { href: '/investments', label: 'Investments', icon: Briefcase },
