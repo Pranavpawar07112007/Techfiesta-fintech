@@ -81,9 +81,7 @@ export function LinkAccountDialog({
       const { error } = await supabase.from('accounts').insert({
         user_id: session.user.id,
         name: data.name.trim(),
-        institution: data.institution?.trim() || null,
         account_type: data.account_type as AccountType,
-        masked_acc_number: data.masked_acc_number?.trim() || null,
         balance: data.balance,
         currency: 'INR',
       });

@@ -91,7 +91,7 @@ function AuthenticatedHeaderTools({
   );
   const { data: subscriptions } = useRealtimeTable<SubscriptionRow>(
     'subscriptions',
-    { column: 'next_due_date', ascending: true }
+    { column: 'next_expected_at', ascending: true }
   );
 
   useEffect(() => {
@@ -103,7 +103,7 @@ function AuthenticatedHeaderTools({
     if (!q) return [];
     return transactions
       .filter((t) => {
-        const text = `${t.narration_scrubbed ?? ''} ${t.merchant_normalized ?? ''} ${t.category ?? ''}`.toLowerCase();
+        const text = `${t.narration_scrubbed ?? ''} ${t.description ?? ''} ${t.merchant_normalized ?? ''} ${t.merchant_name ?? ''} ${t.category ?? ''}`.toLowerCase();
         return text.includes(q);
       })
       .slice(0, 12);
@@ -114,17 +114,22 @@ function AuthenticatedHeaderTools({
     const reminderWindowDays = 15;
     return subscriptions
       .filter((sub) => {
-        if (!sub.next_due_date) return false;
-        const parsed = parseISO(sub.next_due_date);
+        const dueRaw = sub.next_expected_at ?? sub.next_due_date;
+        if (!dueRaw) return false;
+        const parsed = parseISO(dueRaw);
         if (Number.isNaN(parsed.getTime())) return false;
         const daysUntil = differenceInDays(parsed, today);
         return daysUntil >= 0 && daysUntil <= reminderWindowDays;
       })
-      .map((sub) => ({
-        id: `bill-${sub.id}-${sub.next_due_date}`,
-        title: `${sub.merchant_normalized} due soon`,
-        description: `${formatINR(Number(sub.avg_amount))} on ${sub.next_due_date}`,
-      }))
+      .map((sub) => {
+        const dueDate = (sub.next_expected_at ?? sub.next_due_date ?? '').slice(0, 10);
+        const merchant = sub.merchant_name ?? sub.merchant_normalized ?? 'Recurring bill';
+        return {
+          id: `bill-${sub.id}-${dueDate}`,
+          title: `${merchant} due soon`,
+          description: `${formatINR(Number(sub.avg_amount))} on ${dueDate}`,
+        };
+      })
       .filter((n) => !dismissedIds.includes(n.id));
   }, [subscriptions, dismissedIds]);
 
@@ -161,7 +166,10 @@ function AuthenticatedHeaderTools({
             <div className="relative">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
+                id="header-transaction-search"
+                name="transactionSearch"
                 type="search"
+                aria-label="Search transactions"
                 placeholder="Search transactions..."
                 className="pl-8 sm:w-[300px] md:w-[200px] lg:w-[300px]"
                 value={searchQuery}
@@ -189,7 +197,7 @@ function AuthenticatedHeaderTools({
                     <div className="flex justify-between items-center gap-2">
                       <div className="min-w-0">
                         <p className="font-medium text-sm truncate">
-                          {t.narration_scrubbed || t.merchant_normalized}
+                          {t.narration_scrubbed || t.description || t.merchant_normalized || t.merchant_name}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {t.txn_timestamp?.slice(0, 10)}
@@ -199,12 +207,12 @@ function AuthenticatedHeaderTools({
                         <span
                           className={cn(
                             'text-sm font-bold',
-                            t.txn_type === 'DEBIT'
+                            t.txn_type === 'DEBIT' || t.transaction_type === 'expense'
                               ? 'text-destructive'
                               : 'text-emerald-600'
                           )}
                         >
-                          {t.txn_type === 'DEBIT' ? '-' : '+'}
+                          {t.txn_type === 'DEBIT' || t.transaction_type === 'expense' ? '-' : '+'}
                           {formatINR(Math.abs(Number(t.amount)))}
                         </span>
                         <Badge variant="outline" className="mt-1">

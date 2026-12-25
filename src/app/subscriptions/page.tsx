@@ -87,16 +87,35 @@ export default function SubscriptionsPage() {
       }));
     }
 
-    return persistedSubs.map((sub) => ({
-      key: sub.id,
-      merchant_normalized: sub.merchant_normalized,
-      cadence: sub.cadence,
-      avg_amount: Number(sub.avg_amount),
-      amount_cv: Number(sub.amount_cv),
-      billing_day: Number(sub.billing_day),
-      next_due_date: sub.next_due_date,
-      is_emi: isLikelyEmi(sub.merchant_normalized, sub.is_emi),
-    }));
+    return persistedSubs.map((sub) => {
+      const merchant = sub.merchant_name ?? sub.merchant_normalized ?? 'Subscription';
+      const rawFreq = (sub.frequency ?? sub.cadence ?? 'monthly').toLowerCase();
+      const cadence: SubscriptionCadence =
+        rawFreq === 'weekly'
+          ? 'weekly'
+          : rawFreq === 'annual' || rawFreq === 'yearly'
+            ? 'yearly'
+            : 'monthly';
+      const dueStr = (sub.next_expected_at ?? sub.next_due_date ?? '').slice(0, 10);
+      const parsedDay = dueStr ? Number(dueStr.slice(8, 10)) : NaN;
+      const billingDay =
+        Number.isFinite(Number(sub.billing_day)) && Number(sub.billing_day) > 0
+          ? Number(sub.billing_day)
+          : Number.isFinite(parsedDay) && parsedDay > 0
+            ? parsedDay
+            : 1;
+      const rawAvg = Number(sub.avg_amount);
+      return {
+        key: sub.id,
+        merchant_normalized: merchant,
+        cadence,
+        avg_amount: rawFreq === 'quarterly' ? rawAvg / 3 : rawAvg,
+        amount_cv: Number.isFinite(Number(sub.amount_cv)) ? Number(sub.amount_cv) : 0,
+        billing_day: billingDay,
+        next_due_date: dueStr || 'TBD',
+        is_emi: isLikelyEmi(merchant, sub.is_emi),
+      };
+    });
   }, [scannedItems, persistedSubs]);
 
   const summary = useMemo(() => {

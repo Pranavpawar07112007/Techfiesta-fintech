@@ -471,7 +471,7 @@ export default function TransactionsPage() {
 
             <div className="pt-6 grid grid-cols-2 md:grid-cols-6 gap-3">
               <Select value={filterYear} onValueChange={setFilterYear}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Filter by year">
                   <SelectValue placeholder="Year" />
                 </SelectTrigger>
                 <SelectContent>
@@ -484,7 +484,7 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
               <Select value={filterMonth} onValueChange={setFilterMonth}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Filter by month">
                   <SelectValue placeholder="Month" />
                 </SelectTrigger>
                 <SelectContent>
@@ -497,7 +497,7 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
               <Select value={filterAccount} onValueChange={setFilterAccount}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Filter by account">
                   <SelectValue placeholder="Account" />
                 </SelectTrigger>
                 <SelectContent>
@@ -510,7 +510,7 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
               <Select value={filterCategory} onValueChange={setFilterCategory}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Filter by category">
                   <SelectValue placeholder="Category" />
                 </SelectTrigger>
                 <SelectContent>
@@ -523,7 +523,7 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
               <Select value={filterType} onValueChange={setFilterType}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Filter by type">
                   <SelectValue placeholder="Type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -611,7 +611,9 @@ export default function TransactionsPage() {
                     const needsReview =
                       confidence !== null &&
                       confidence < NEEDS_REVIEW_THRESHOLD;
-                    const isDebit = txn.txn_type === 'DEBIT';
+                    const isDebit =
+                      txn.txn_type === 'DEBIT' ||
+                      txn.transaction_type === 'expense';
 
                     return (
                       <TableRow
@@ -634,11 +636,11 @@ export default function TransactionsPage() {
                         <TableCell className="min-w-[260px]">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-medium">
-                              {txn.merchant_normalized || txn.merchant_raw}
+                              {txn.merchant_normalized || txn.merchant_name || txn.merchant_raw || txn.description}
                             </span>
-                            {txn.mode && (
+                            {(txn.mode || txn.payment_method) && (
                               <Badge variant="secondary" className="text-[10px]">
-                                {txn.mode}
+                                {txn.mode || txn.payment_method}
                               </Badge>
                             )}
                             {txn.is_recurring && (
@@ -666,7 +668,7 @@ export default function TransactionsPage() {
                               </Tooltip>
                             </TooltipProvider>
                             <span className="font-mono truncate max-w-[420px]">
-                              {txn.narration_scrubbed || txn.merchant_raw}
+                              {txn.narration_scrubbed || txn.description || txn.merchant_raw}
                             </span>
                           </div>
                           {txn.account_id && accountsMap.get(txn.account_id) && (
@@ -696,7 +698,10 @@ export default function TransactionsPage() {
                                 void handleQuickCategoryChange(txn, value)
                               }
                             >
-                              <SelectTrigger className="h-8 text-xs">
+                              <SelectTrigger
+                                className="h-8 text-xs"
+                                aria-label={`Category for ${txn.merchant_normalized || txn.merchant_raw}`}
+                              >
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>

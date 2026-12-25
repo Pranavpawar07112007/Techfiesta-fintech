@@ -16,7 +16,7 @@ import { formatINR, type SubscriptionRow } from '@/lib/supabase/types';
 export function UpcomingBills() {
   const { data: subscriptions, isLoading } = useRealtimeTable<SubscriptionRow>(
     'subscriptions',
-    { column: 'next_due_date', ascending: true }
+    { column: 'next_expected_at', ascending: true }
   );
 
   return (
@@ -40,13 +40,16 @@ export function UpcomingBills() {
         ) : subscriptions.length > 0 ? (
           <div className="space-y-3">
             {subscriptions.slice(0, 5).map((bill) => {
-              const dueDate = parseISO(bill.next_due_date);
-              const daysUntil = Number.isNaN(dueDate.getTime())
-                ? null
-                : differenceInDays(dueDate, new Date());
+              const rawDue = bill.next_expected_at ?? bill.next_due_date ?? '';
+              const dueLabel = rawDue ? rawDue.slice(0, 10) : 'TBD';
+              const dueDate = rawDue ? parseISO(rawDue) : null;
+              const daysUntil =
+                !dueDate || Number.isNaN(dueDate.getTime())
+                  ? null
+                  : differenceInDays(dueDate, new Date());
               const dueText =
                 daysUntil === null
-                  ? bill.next_due_date
+                  ? dueLabel
                   : daysUntil < 0
                     ? 'Overdue'
                     : daysUntil === 0
@@ -60,11 +63,11 @@ export function UpcomingBills() {
                 >
                   <div className="min-w-0">
                     <p className="font-medium truncate">
-                      {bill.merchant_normalized}
+                      {bill.merchant_name ?? bill.merchant_normalized}
                     </p>
                     <p className="text-xs text-muted-foreground flex items-center gap-1">
                       <Calendar className="h-3 w-3" />
-                      {bill.next_due_date} &bull; {dueText}
+                      {dueLabel} &bull; {dueText}
                     </p>
                   </div>
                   <p className="font-semibold shrink-0">

@@ -103,16 +103,14 @@ export function EditTransactionDialog({
       const { error } = await supabase
         .from('transactions')
         .update({
-          merchant_raw: data.merchant_raw.trim(),
+          description: data.merchant_raw.trim(),
+          merchant_name: data.merchant_raw.trim(),
           amount: Math.abs(data.amount),
-          txn_type: data.txn_type,
-          mode: data.mode,
+          transaction_type: data.txn_type === 'CREDIT' ? 'income' : 'expense',
+          payment_method: data.mode,
           account_id: data.account_id || null,
           category: data.category,
           txn_timestamp: `${data.txn_timestamp}T12:00:00Z`,
-          ...(categoryChanged
-            ? { category_confidence: 1.0, category_source: 'rule' }
-            : {}),
         })
         .eq('id', transaction.id);
 

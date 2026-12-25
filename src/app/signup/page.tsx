@@ -252,6 +252,7 @@ export default function SignupPage() {
                 <Input
                   id="firstName"
                   name="firstName"
+                  autoComplete="given-name"
                   placeholder="Aarav"
                   required
                 />
@@ -261,6 +262,7 @@ export default function SignupPage() {
                 <Input
                   id="lastName"
                   name="lastName"
+                  autoComplete="family-name"
                   placeholder="Mehta"
                   required
                 />
@@ -272,6 +274,7 @@ export default function SignupPage() {
                 id="email"
                 type="email"
                 name="email"
+                autoComplete="email"
                 placeholder="you@example.com"
                 required
                 onChange={() => setError(null)}
@@ -283,6 +286,7 @@ export default function SignupPage() {
                 id="password"
                 type="password"
                 name="password"
+                autoComplete="new-password"
                 minLength={6}
                 required
                 onChange={() => setError(null)}

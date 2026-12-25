@@ -234,6 +234,7 @@ function LoginForm() {
                   id="email"
                   name="email"
                   type="email"
+                  autoComplete="email"
                   placeholder="you@example.com"
                   required
                   onChange={() => setError(null)}
@@ -255,6 +256,7 @@ function LoginForm() {
                   id="password"
                   type="password"
                   name="password"
+                  autoComplete="current-password"
                   required
                   onChange={() => setError(null)}
                 />

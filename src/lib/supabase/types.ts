@@ -18,13 +18,15 @@ export const FINSAATHI_CATEGORIES = [
 export type FinSaathiCategory = (typeof FINSAATHI_CATEGORIES)[number];
 
 export interface ProfileRow {
-  id: string;
-  full_name: string | null;
-  currency: string;
+  id?: string;
+  user_id?: string;
+  full_name?: string | null;
+  currency?: string;
   monthly_income_estimate: number | null;
   liquidity_buffer_target: number;
   webhook_secret: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface AccountRow {
@@ -44,12 +46,18 @@ export interface TransactionRow {
   id: string;
   user_id: string;
   account_id: string | null;
-  external_txn_id: string | null;
-  dedupe_hash: string | null;
+  external_txn_id?: string | null;
+  dedupe_hash?: string | null;
+  description?: string | null;
+  merchant_name?: string | null;
+  transaction_type?: 'income' | 'expense' | 'transfer' | string | null;
+  payment_method?: string | null;
+  source?: string | null;
+  metadata?: Record<string, unknown> | null;
   txn_type: TxnType;
   mode: string;
   amount: number;
-  current_balance: number | null;
+  current_balance?: number | null;
   merchant_raw: string;
   merchant_normalized: string;
   narration_scrubbed: string;
@@ -72,6 +80,11 @@ export interface MerchantRuleRow {
 export interface SubscriptionRow {
   id: string;
   user_id: string;
+  merchant_name?: string;
+  frequency?: 'weekly' | 'monthly' | 'quarterly' | 'annual' | string;
+  next_expected_at?: string | null;
+  last_transaction_at?: string | null;
+  currency?: string;
   merchant_normalized: string;
   cadence: SubscriptionCadence;
   avg_amount: number;

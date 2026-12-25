@@ -86,9 +86,7 @@ export function EditAccountDialog({
         .from('accounts')
         .update({
           name: data.name.trim(),
-          institution: data.institution?.trim() || null,
           account_type: data.account_type as AccountType,
-          masked_acc_number: data.masked_acc_number?.trim() || null,
           balance: data.balance,
           updated_at: new Date().toISOString(),
         })

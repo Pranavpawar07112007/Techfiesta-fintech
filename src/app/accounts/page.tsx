@@ -136,6 +136,7 @@ export default function AccountsPage() {
       setGmailAccessToken(session.provider_token);
     }
 
+    let backendErrMsg: string | null = null;
     try {
       const apiRes = await apiGet<AccountsApiResponse>('/api/v1/accounts');
       setLiquidityBuffer(String(apiRes.profile.liquidity_buffer_target ?? 15000));
@@ -147,26 +148,35 @@ export default function AccountsPage() {
       setWebhookSecret(apiRes.profile.webhook_secret ?? null);
       return;
     } catch (err) {
-      setProfileWarning(
-        err instanceof Error
-          ? `Backend API unavailable (${err.message}). Loaded profile from Supabase directly.`
-          : 'Backend API unavailable. Loaded profile from Supabase directly.'
-      );
+      backendErrMsg =
+        err instanceof Error ? err.message : 'Backend API unavailable';
     }
 
-    if (!session?.user) return;
-    const { data: profile } = await supabase
+    if (!session?.user) {
+      setProfileWarning(`Backend API unavailable (${backendErrMsg}).`);
+      return;
+    }
+
+    const { data: profile, error: profileError } = await supabase
       .from('profiles')
       .select(
         'liquidity_buffer_target, monthly_income_estimate, webhook_secret'
       )
-      .eq('id', session.user.id)
+      .eq('user_id', session.user.id)
       .maybeSingle<
         Pick<
           ProfileRow,
           'liquidity_buffer_target' | 'monthly_income_estimate' | 'webhook_secret'
         >
       >();
+
+    if (profileError) {
+      setWebhookSecret(null);
+      setProfileWarning(
+        `Backend API unavailable (${backendErrMsg}). Direct Supabase profile query failed: ${profileError.message}`
+      );
+      return;
+    }
 
     if (profile) {
       setLiquidityBuffer(String(profile.liquidity_buffer_target ?? 15000));
@@ -176,7 +186,16 @@ export default function AccountsPage() {
           : ''
       );
       setWebhookSecret(profile.webhook_secret ?? null);
+      setProfileWarning(
+        `Backend API unavailable (${backendErrMsg}). Loaded profile from Supabase directly.`
+      );
+      return;
     }
+
+    setWebhookSecret(null);
+    setProfileWarning(
+      `Backend API unavailable (${backendErrMsg}). No profile row found in Supabase yet for this user.`
+    );
   }, []);
 
   useEffect(() => {
@@ -626,6 +645,7 @@ export default function AccountsPage() {
                   </Label>
                   <Input
                     id="liquidity-buffer"
+                    name="liquidityBuffer"
                     type="number"
                     min="0"
                     step="500"
@@ -641,6 +661,7 @@ export default function AccountsPage() {
                   </Label>
                   <Input
                     id="monthly-income"
+                    name="monthlyIncome"
                     type="number"
                     min="0"
                     step="1000"
@@ -770,7 +791,9 @@ export default function AccountsPage() {
                     </Label>
                     <Input
                       id="gmail-token"
+                      name="gmailAccessToken"
                       type="password"
+                      autoComplete="off"
                       placeholder="ya29...."
                       className="h-8 text-xs font-mono"
                       value={gmailAccessToken}
@@ -819,9 +842,11 @@ export default function AccountsPage() {
                 </CardHeader>
                 <CardContent className="flex-1 space-y-2.5">
                   <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Endpoint URL</Label>
+                    <Label htmlFor="sms-webhook-url" className="text-xs text-muted-foreground">Endpoint URL</Label>
                     <div className="flex gap-1">
                       <Input
+                        id="sms-webhook-url"
+                        name="smsWebhookUrl"
                         readOnly
                         value={
                           webhookUrl || 'Set NEXT_PUBLIC_FASTAPI_URL in .env.local'
@@ -845,9 +870,12 @@ export default function AccountsPage() {
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Webhook Secret</Label>
+                    <Label htmlFor="sms-webhook-secret" className="text-xs text-muted-foreground">Webhook Secret</Label>
                     <div className="flex gap-1">
                       <Input
+                        id="sms-webhook-secret"
+                        name="smsWebhookSecret"
+                        autoComplete="off"
                         readOnly
                         type={showSecret ? 'text' : 'password'}
                         value={webhookSecret ?? 'Not loaded yet'}
