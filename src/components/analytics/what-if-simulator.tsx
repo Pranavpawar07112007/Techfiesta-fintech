@@ -1194,8 +1194,8 @@ export function WhatIfSimulator() {
               {chartMode === 'simple' ? (
                 <>
                   {/* Ultra-simple 3-point smooth line chart */}
-                  <div className="h-[310px] w-full">
-                    <ResponsiveContainer width="100%" height="100%">
+                  <div className="h-[310px] w-full min-w-0">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                       <LineChart
                         data={smoothCheckpoints}
                         margin={{ top: 32, right: 32, left: 12, bottom: 12 }}

@@ -404,7 +404,7 @@ export default function AnalyticsPage() {
             <CardContent>
               <div className="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">
                 <Select value={filterYear} onValueChange={setFilterYear}>
-                  <SelectTrigger>
+                  <SelectTrigger id="analytics-filter-year" name="year" aria-label="Filter analytics by year">
                     <SelectValue placeholder="Year" />
                   </SelectTrigger>
                   <SelectContent>
@@ -417,7 +417,7 @@ export default function AnalyticsPage() {
                   </SelectContent>
                 </Select>
                 <Select value={filterMonth} onValueChange={setFilterMonth}>
-                  <SelectTrigger>
+                  <SelectTrigger id="analytics-filter-month" name="month" aria-label="Filter analytics by month">
                     <SelectValue placeholder="Month" />
                   </SelectTrigger>
                   <SelectContent>

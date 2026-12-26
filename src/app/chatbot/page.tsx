@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useRef, useMemo, Suspense } from 'react';
+import React, { useEffect, useState, useRef, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { apiPost } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
@@ -50,6 +50,104 @@ declare global {
     SpeechRecognition: any;
     webkitSpeechRecognition: any;
   }
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-foreground">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-background/70 px-1 py-0.5 font-mono text-xs"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <em key={idx}>{part.slice(1, -1)}</em>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function MarkdownMessage({ content }: { content: string }) {
+  const lines = content.split(/\r?\n/);
+  const blocks: React.ReactNode[] = [];
+  let listItems: { ordered: boolean; text: string }[] = [];
+
+  const flushList = (keyPrefix: string) => {
+    if (listItems.length === 0) return;
+    const isOrdered = listItems[0].ordered;
+    const items = listItems;
+    listItems = [];
+    const ListTag = isOrdered ? 'ol' : 'ul';
+    blocks.push(
+      <ListTag
+        key={`${keyPrefix}-list-${blocks.length}`}
+        className={cn(
+          'my-1.5 space-y-1 pl-5',
+          isOrdered ? 'list-decimal' : 'list-disc'
+        )}
+      >
+        {items.map((item, i) => (
+          <li key={i} className="leading-relaxed">
+            {renderInlineMarkdown(item.text)}
+          </li>
+        ))}
+      </ListTag>
+    );
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(`l${idx}`);
+      return;
+    }
+    const headingMatch = line.match(/^(#{1,4})\s+(.*)$/);
+    if (headingMatch) {
+      flushList(`l${idx}`);
+      blocks.push(
+        <h4
+          key={`h-${idx}`}
+          className="mt-2.5 mb-1 text-sm font-semibold text-foreground first:mt-0"
+        >
+          {renderInlineMarkdown(headingMatch[2])}
+        </h4>
+      );
+      return;
+    }
+    const bulletMatch = line.match(/^[-*•]\s+(.*)$/);
+    if (bulletMatch) {
+      if (listItems.length > 0 && listItems[0].ordered) flushList(`l${idx}`);
+      listItems.push({ ordered: false, text: bulletMatch[1] });
+      return;
+    }
+    const numMatch = line.match(/^\d+\.\s+(.*)$/);
+    if (numMatch) {
+      if (listItems.length > 0 && !listItems[0].ordered) flushList(`l${idx}`);
+      listItems.push({ ordered: true, text: numMatch[1] });
+      return;
+    }
+    flushList(`l${idx}`);
+    blocks.push(
+      <p key={`p-${idx}`} className="leading-relaxed">
+        {renderInlineMarkdown(line)}
+      </p>
+    );
+  });
+  flushList('end');
+
+  return <div className="space-y-1.5">{blocks}</div>;
 }
 
 function ChatbotContent() {
@@ -275,15 +373,30 @@ function ChatbotContent() {
                               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                               <p>{msg.content}</p>
                             </div>
-                          ) : msg.content.includes('<') ? (
-                            <div
-                              className="chatbot-response"
-                              dangerouslySetInnerHTML={{ __html: msg.content }}
-                            />
+                          ) : msg.role === 'model' ? (
+                            <MarkdownMessage content={msg.content} />
                           ) : (
                             <p className="whitespace-pre-wrap">{msg.content}</p>
                           )}
                         </div>
+                        {msg.role === 'model' &&
+                          Array.isArray(msg.toolsInvoked) &&
+                          msg.toolsInvoked.length > 0 && (
+                            <div
+                              className="flex flex-wrap items-center gap-1.5 px-1"
+                              aria-label="Tools invoked"
+                            >
+                              {msg.toolsInvoked.map((tool) => (
+                                <Badge
+                                  key={tool}
+                                  variant="outline"
+                                  className="border-emerald-500/40 bg-emerald-500/10 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+                                >
+                                  {tool}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
                       </div>
                       {msg.role === 'user' && (
                         <Avatar className="size-8 border">
@@ -320,6 +433,9 @@ function ChatbotContent() {
                 className="flex w-full items-center gap-2"
               >
                 <Input
+                  id="chatbot-message-input"
+                  name="message"
+                  aria-label="Ask AI Advisor"
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   placeholder="Ask about affordability, health score, or spending drift..."

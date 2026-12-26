@@ -471,7 +471,7 @@ export default function TransactionsPage() {
 
             <div className="pt-6 grid grid-cols-2 md:grid-cols-6 gap-3">
               <Select value={filterYear} onValueChange={setFilterYear}>
-                <SelectTrigger aria-label="Filter by year">
+                <SelectTrigger id="txn-filter-year" name="year" aria-label="Filter by year">
                   <SelectValue placeholder="Year" />
                 </SelectTrigger>
                 <SelectContent>
@@ -484,7 +484,7 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
               <Select value={filterMonth} onValueChange={setFilterMonth}>
-                <SelectTrigger aria-label="Filter by month">
+                <SelectTrigger id="txn-filter-month" name="month" aria-label="Filter by month">
                   <SelectValue placeholder="Month" />
                 </SelectTrigger>
                 <SelectContent>
@@ -497,7 +497,7 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
               <Select value={filterAccount} onValueChange={setFilterAccount}>
-                <SelectTrigger aria-label="Filter by account">
+                <SelectTrigger id="txn-filter-account" name="account" aria-label="Filter by account">
                   <SelectValue placeholder="Account" />
                 </SelectTrigger>
                 <SelectContent>
@@ -510,7 +510,7 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
               <Select value={filterCategory} onValueChange={setFilterCategory}>
-                <SelectTrigger aria-label="Filter by category">
+                <SelectTrigger id="txn-filter-category" name="category" aria-label="Filter by category">
                   <SelectValue placeholder="Category" />
                 </SelectTrigger>
                 <SelectContent>
@@ -523,7 +523,7 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
               <Select value={filterType} onValueChange={setFilterType}>
-                <SelectTrigger aria-label="Filter by type">
+                <SelectTrigger id="txn-filter-type" name="type" aria-label="Filter by type">
                   <SelectValue placeholder="Type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -700,7 +700,7 @@ export default function TransactionsPage() {
                             >
                               <SelectTrigger
                                 className="h-8 text-xs"
-                                aria-label={`Category for ${txn.merchant_normalized || txn.merchant_raw}`}
+                                aria-label={`Category for ${txn.merchant_normalized || txn.merchant_raw || txn.id}`}
                               >
                                 <SelectValue />
                               </SelectTrigger>

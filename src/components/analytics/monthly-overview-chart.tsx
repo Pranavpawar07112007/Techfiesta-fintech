@@ -1,6 +1,6 @@
 'use client';
 
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis, ResponsiveContainer } from 'recharts';
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import {
   Card,
   CardContent,
@@ -48,9 +48,8 @@ export function MonthlyOverviewChart({ data }: MonthlyOverviewChartProps) {
       </CardHeader>
       <CardContent>
          {data.length > 0 ? (
-            <ChartContainer config={chartConfig} className="w-full aspect-[4/3] sm:h-80">
-              <ResponsiveContainer>
-                <BarChart data={data}>
+            <ChartContainer config={chartConfig} className="w-full min-h-[260px] aspect-[4/3] sm:h-80">
+              <BarChart data={data}>
                   <CartesianGrid vertical={false} />
                   <XAxis
                       dataKey="month"
@@ -76,7 +75,6 @@ export function MonthlyOverviewChart({ data }: MonthlyOverviewChartProps) {
                   <Bar dataKey="income" fill="var(--color-income)" radius={4} />
                   <Bar dataKey="expense" fill="var(--color-expense)" radius={4} />
                 </BarChart>
-              </ResponsiveContainer>
             </ChartContainer>
          ) : (
             <div className="flex h-80 items-center justify-center text-muted-foreground">

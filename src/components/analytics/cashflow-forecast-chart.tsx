@@ -314,8 +314,8 @@ export function CashflowForecastChart({
       </div>
 
       {/* Clean, attractive Recharts chart */}
-      <div className={`${heightClassName} w-full`}>
-        <ResponsiveContainer width="100%" height="100%">
+      <div className={`${heightClassName} w-full min-w-0`}>
+        <ResponsiveContainer width="100%" height="100%" minWidth={0}>
           <ComposedChart
             data={visibleData}
             margin={{ top: 16, right: 16, left: 4, bottom: 8 }}
