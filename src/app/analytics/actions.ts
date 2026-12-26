@@ -1,7 +1,17 @@
 'use server';
 
-import type { TransactionRow } from '@/lib/supabase/types';
-import { format, parseISO } from 'date-fns';
+import { format, parseISO, isValid } from 'date-fns';
+
+export interface AnalyticsTransaction {
+  id?: string;
+  description?: string;
+  merchant_normalized?: string;
+  amount: number;
+  txn_type?: 'DEBIT' | 'CREDIT';
+  date?: string;
+  txn_timestamp?: string;
+  category: string;
+}
 
 export interface CategoryData {
   category: string;
@@ -21,43 +31,47 @@ export interface AnalyticsData {
 }
 
 export async function getAnalyticsData(
-  transactions: TransactionRow[]
+  transactions: AnalyticsTransaction[]
 ): Promise<AnalyticsData> {
   const expenseByCategoryMap = new Map<string, number>();
   const incomeByCategoryMap = new Map<string, number>();
   const monthlyOverviewMap = new Map<
     string,
-    { income: number; expense: number; sortKey: string }
+    { sortKey: string; income: number; expense: number }
   >();
 
-  for (const t of transactions) {
-    const rawDate = (t.txn_timestamp || '').slice(0, 10);
-    const parsed = rawDate ? parseISO(rawDate) : new Date();
-    if (Number.isNaN(parsed.getTime())) continue;
+  transactions.forEach((t) => {
+    const rawDate = t.txn_timestamp || t.date;
+    if (!rawDate) return;
+    const parsed = parseISO(rawDate);
+    if (!isValid(parsed)) return;
 
+    const month = format(parsed, 'MMM yyyy');
     const sortKey = format(parsed, 'yyyy-MM');
-    const monthLabel = format(parsed, 'MMM yyyy');
-    if (!monthlyOverviewMap.has(sortKey)) {
-      monthlyOverviewMap.set(sortKey, { income: 0, expense: 0, sortKey });
-    }
-    const monthData = monthlyOverviewMap.get(sortKey)!;
-    const amt = Math.abs(Number(t.amount) || 0);
 
-    if (t.txn_type === 'DEBIT') {
-      monthData.expense += amt;
+    if (!monthlyOverviewMap.has(month)) {
+      monthlyOverviewMap.set(month, { sortKey, income: 0, expense: 0 });
+    }
+    const monthData = monthlyOverviewMap.get(month)!;
+
+    const isDebit = t.txn_type ? t.txn_type === 'DEBIT' : t.amount < 0;
+    const magnitude = Math.abs(Number(t.amount) || 0);
+    const category = t.category || 'Uncategorized';
+
+    if (isDebit) {
+      monthData.expense += magnitude;
       expenseByCategoryMap.set(
-        t.category,
-        (expenseByCategoryMap.get(t.category) || 0) + amt
+        category,
+        (expenseByCategoryMap.get(category) || 0) + magnitude
       );
     } else {
-      monthData.income += amt;
+      monthData.income += magnitude;
       incomeByCategoryMap.set(
-        t.category,
-        (incomeByCategoryMap.get(t.category) || 0) + amt
+        category,
+        (incomeByCategoryMap.get(category) || 0) + magnitude
       );
     }
-    void monthLabel;
-  }
+  });
 
   const expenseByCategory = Array.from(
     expenseByCategoryMap.entries(),
@@ -70,12 +84,8 @@ export async function getAnalyticsData(
   ).sort((a, b) => b.total - a.total);
 
   const monthlyOverview = Array.from(monthlyOverviewMap.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([sortKey, { income, expense }]) => ({
-      month: format(parseISO(`${sortKey}-01`), 'MMM yyyy'),
-      income,
-      expense,
-    }));
+    .sort((a, b) => a[1].sortKey.localeCompare(b[1].sortKey))
+    .map(([month, { income, expense }]) => ({ month, income, expense }));
 
   return { expenseByCategory, incomeByCategory, monthlyOverview };
 }
