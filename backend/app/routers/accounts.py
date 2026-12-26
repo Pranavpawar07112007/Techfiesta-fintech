@@ -1,3 +1,4 @@
+import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -43,6 +44,37 @@ def list_accounts(
         raise_database_error(exc)
 
     profile_data = profile_result.data or []
+    if not profile_data:
+        try:
+            created = (
+                client.table("profiles")
+                .upsert(
+                    {
+                        "user_id": user.user_id,
+                        "liquidity_buffer_target": 15000,
+                        "monthly_income_estimate": 0,
+                        "webhook_secret": secrets.token_hex(16),
+                    },
+                    on_conflict="user_id",
+                )
+                .execute()
+            )
+            profile_data = created.data or []
+        except APIError as exc:
+            raise_database_error(exc)
+    elif not profile_data[0].get("webhook_secret"):
+        try:
+            updated = (
+                client.table("profiles")
+                .update({"webhook_secret": secrets.token_hex(16)})
+                .eq("user_id", user.user_id)
+                .execute()
+            )
+            if updated.data:
+                profile_data = updated.data
+        except APIError as exc:
+            raise_database_error(exc)
+
     return AccountsResponse(
         accounts=accounts_result.data or [],
         profile=ProfileRow.model_validate(profile_data[0]) if profile_data else None,

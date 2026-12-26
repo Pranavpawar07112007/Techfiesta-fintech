@@ -139,13 +139,19 @@ export default function AccountsPage() {
     let backendErrMsg: string | null = null;
     try {
       const apiRes = await apiGet<AccountsApiResponse>('/api/v1/accounts');
-      setLiquidityBuffer(String(apiRes.profile.liquidity_buffer_target ?? 15000));
-      setMonthlyIncome(
-        apiRes.profile.monthly_income_estimate != null
-          ? String(apiRes.profile.monthly_income_estimate)
-          : ''
-      );
-      setWebhookSecret(apiRes.profile.webhook_secret ?? null);
+      if (apiRes.profile) {
+        setLiquidityBuffer(String(apiRes.profile.liquidity_buffer_target ?? 15000));
+        setMonthlyIncome(
+          apiRes.profile.monthly_income_estimate != null
+            ? String(apiRes.profile.monthly_income_estimate)
+            : ''
+        );
+        setWebhookSecret(apiRes.profile.webhook_secret ?? null);
+      } else {
+        setLiquidityBuffer('15000');
+        setMonthlyIncome('');
+        setWebhookSecret(null);
+      }
       return;
     } catch (err) {
       backendErrMsg =

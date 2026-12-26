@@ -61,8 +61,8 @@ class SupabaseUserContextLoader:
         if self._profile_cache is None:
             res = (
                 self._client.table("profiles")
-                .select("currency, monthly_income_estimate, liquidity_buffer_target")
-                .eq("id", self._user_id)
+                .select("monthly_income_estimate, liquidity_buffer_target")
+                .eq("user_id", self._user_id)
                 .maybe_single()
                 .execute()
             )
@@ -81,27 +81,11 @@ class SupabaseUserContextLoader:
 
     def _get_subscriptions(self) -> list[dict[str, Any]]:
         if self._subscriptions_cache is None:
-            res = (
-                self._client.table("subscriptions")
-                .select(
-                    "merchant_normalized, cadence, avg_amount, amount_cv, billing_day, next_due_date, status"
-                )
-                .eq("status", "active")
-                .execute()
-            )
-            rows = res.data or []
-            # Tag is_emi per Prompt 5 so Model 6 can compute Debt-to-Income (DTI)
-            self._subscriptions_cache = [
-                {
-                    **row,
-                    "is_emi": bool(
-                        row.get("is_emi")
-                        if "is_emi" in row
-                        else EMI_PATTERN.search(str(row.get("merchant_normalized") or ""))
-                    ),
-                }
-                for row in rows
-            ]
+            from app.ml.recurring import detect_recurring_payments
+
+            df = self.get_transactions_df()
+            detected = detect_recurring_payments(df)
+            self._subscriptions_cache = detected
         return self._subscriptions_cache
 
     def get_transactions_df(self):
@@ -110,28 +94,42 @@ class SupabaseUserContextLoader:
 
             res = (
                 self._client.table("transactions")
-                .select(
-                    "txn_type, mode, amount, current_balance, merchant_normalized, "
-                    "narration_scrubbed, category, is_recurring, txn_timestamp"
-                )
+                .select("*")
+                .eq("user_id", self._user_id)
                 .order("txn_timestamp", desc=False)
                 .limit(1000)
                 .execute()
             )
             rows = res.data or []
-            self._df_cache = pd.DataFrame(rows) if rows else pd.DataFrame(
-                columns=[
-                    "txn_type",
-                    "mode",
-                    "amount",
-                    "current_balance",
-                    "merchant_normalized",
-                    "narration_scrubbed",
-                    "category",
-                    "is_recurring",
-                    "txn_timestamp",
-                ]
-            )
+            if not rows:
+                self._df_cache = pd.DataFrame(
+                    columns=[
+                        "txn_type",
+                        "merchant_normalized",
+                        "narration_scrubbed",
+                        "category",
+                        "amount",
+                        "txn_timestamp",
+                    ]
+                )
+            else:
+                adapted = []
+                for r in rows:
+                    raw_type = str(r.get("transaction_type") or "").strip().lower()
+                    amt = float(r.get("amount") or 0.0)
+                    txn_type = "CREDIT" if raw_type in {"income", "credit", "cr"} or (not raw_type and amt > 0) else "DEBIT"
+                    merchant = str(r.get("merchant_name") or r.get("description") or "UNKNOWN").strip().upper()
+                    adapted.append(
+                        {
+                            "txn_type": txn_type,
+                            "merchant_normalized": merchant,
+                            "narration_scrubbed": str(r.get("description") or merchant),
+                            "category": str(r.get("category") or "Transfers & Others"),
+                            "amount": abs(amt),
+                            "txn_timestamp": r.get("txn_timestamp"),
+                        }
+                    )
+                self._df_cache = pd.DataFrame(adapted)
         return self._df_cache
 
     def get_health_inputs(self) -> dict[str, Any]:

@@ -23,7 +23,8 @@ SYSTEM_PROMPT = (
     "clearly in ₹ using Indian numbering (e.g., ₹1,10,000)."
 )
 
-DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+_FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
 
 _client: genai.Client | None = None
 
@@ -166,22 +167,40 @@ def run_grounded_copilot(
         tool_trace.append("get_lifestyle_drift_alerts")
         return detect_category_drift(context_loader.get_transactions_df())
 
-    chat = client.chats.create(
-        model=model,
-        history=_format_history(history),
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            tools=[
-                get_financial_health,
-                get_60d_forecast,
-                simulate_what_if,
-                get_lifestyle_drift_alerts,
-            ],
-            temperature=0.2,
-        ),
+    config = types.GenerateContentConfig(
+        system_instruction=SYSTEM_PROMPT,
+        tools=[
+            get_financial_health,
+            get_60d_forecast,
+            simulate_what_if,
+            get_lifestyle_drift_alerts,
+        ],
+        temperature=0.2,
     )
+    sanitized_prompt = scrub_text_for_llm(user_message)
+    candidate_models = list(dict.fromkeys([model or DEFAULT_MODEL, *_FALLBACK_MODELS]))
 
-    response = chat.send_message(scrub_text_for_llm(user_message))
+    last_exc: Exception | None = None
+    response = None
+    for candidate in candidate_models:
+        try:
+            chat = client.chats.create(
+                model=candidate,
+                history=_format_history(history),
+                config=config,
+            )
+            response = chat.send_message(sanitized_prompt)
+            break
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc).upper()
+            if "503" in msg or "UNAVAILABLE" in msg or "404" in msg or "NOT_FOUND" in msg:
+                continue
+            raise
+
+    if response is None:
+        raise last_exc or RuntimeError("All Gemini models failed to respond.")
+
     reply_text = response.text or (
         "I checked your financial tools, but could not format a reply right now. "
         "Please try asking again."
