@@ -12,8 +12,9 @@ from math import isfinite
 from typing import Annotated
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from postgrest.exceptions import APIError
+from pydantic import BaseModel, ConfigDict, Field
 from supabase import Client
 
 from app.core.auth import AuthUser, verify_supabase_jwt
@@ -142,6 +143,44 @@ def _fetch_user_rules(client: Client, user_id: str) -> dict[str, str]:
     }
 
 
+def _fetch_user_profile(client: Client, user_id: str) -> dict:
+    try:
+        res = (
+            client.table("profiles")
+            .select("liquidity_buffer_target,monthly_income_estimate")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+    except APIError:
+        return {}
+    return res.data[0] if res.data else {}
+
+
+class FlexibleRecurringRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    transactions: list[dict] = Field(default_factory=list)
+    lookback_days: int = Field(default=180, ge=1, le=730)
+
+
+class FlexibleWhatIfRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    # Rich Model 4 shock payload (used by /simulator)
+    extra_monthly_emi: float = 0.0
+    extra_emi_day: int = 5
+    one_time_expense: float = 0.0
+    one_time_day_offset: int = 15
+    monthly_income_delta: float = 0.0
+    cancelled_subscriptions: list[str] = Field(default_factory=list)
+    horizon: int = Field(default=60, ge=7, le=365)
+    buffer_threshold: float | None = None
+    # Legacy simple payload (backward compatible)
+    current_balance: float | None = None
+    monthly_income: float | None = None
+    monthly_expenses: float | None = None
+    spending_change_percent: float | None = None
+
+
 def _map_cadence_to_contract(cadence: str) -> str:
     return "annual" if cadence == "yearly" else cadence
 
@@ -215,39 +254,101 @@ def submit_feedback(
     )
 
 
-@router.post("/recurring", response_model=RecurringResponse)
-async def recurring(
-    payload: RecurringRequest,
+@router.get("/health-score")
+async def health_score_get(
     user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
     client: Annotated[Client, Depends(get_user_supabase)],
-) -> RecurringResponse:
-    if payload.transactions:
+) -> dict:
+    df = _fetch_user_txns_df(client, user.user_id)
+    bills = await asyncio.to_thread(detect_recurring_payments, df)
+    cash = _fetch_user_balance(client, user.user_id)
+    profile = _fetch_user_profile(client, user.user_id)
+    fallback_income = float(profile.get("monthly_income_estimate") or 0.0)
+    return await asyncio.to_thread(
+        compute_health_score_from_df,
+        df=df,
+        liquid_cash=cash,
+        recurring_bills=bills,
+        fallback_income=fallback_income,
+    )
+
+
+@router.get("/forecast")
+async def forecast_get(
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+    horizon: Annotated[int, Query(ge=7, le=365)] = 60,
+    buffer: Annotated[float | None, Query(ge=0)] = None,
+) -> dict:
+    df = _fetch_user_txns_df(client, user.user_id)
+    bills = await asyncio.to_thread(detect_recurring_payments, df)
+    cash = _fetch_user_balance(client, user.user_id)
+    profile = _fetch_user_profile(client, user.user_id)
+    buf = (
+        float(buffer)
+        if buffer is not None
+        else float(profile.get("liquidity_buffer_target") or 15000.0)
+    )
+    fallback_income = float(profile.get("monthly_income_estimate") or 0.0)
+    return await asyncio.to_thread(
+        forecast_cashflow_60d,
+        df=df,
+        current_balance=cash,
+        recurring_bills=bills,
+        salary_amount=fallback_income if fallback_income > 0 else None,
+        buffer_threshold=buf,
+        horizon=horizon,
+    )
+
+
+@router.get("/drift")
+async def drift_get(
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+) -> dict:
+    df = _fetch_user_txns_df(client, user.user_id)
+    return await asyncio.to_thread(detect_category_drift, df)
+
+
+@router.post("/recurring")
+async def recurring(
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+    payload: FlexibleRecurringRequest | None = Body(default=None),
+) -> dict:
+    txns_in = payload.transactions if payload is not None else []
+    if txns_in:
         df = pd.DataFrame(
             [
                 {
-                    "txn_type": "DEBIT",
-                    "merchant_normalized": t.merchant_name.strip().upper(),
-                    "category": "Transfers & Others",
-                    "amount": float(t.amount),
-                    "txn_timestamp": t.txn_timestamp,
+                    "txn_type": str(t.get("txn_type") or "DEBIT").upper(),
+                    "merchant_normalized": str(
+                        t.get("merchant_normalized") or t.get("merchant_name") or "UNKNOWN"
+                    )
+                    .strip()
+                    .upper(),
+                    "category": str(t.get("category") or "Transfers & Others"),
+                    "amount": float(t.get("amount") or 0.0),
+                    "txn_timestamp": t.get("txn_timestamp"),
                 }
-                for t in payload.transactions
+                for t in txns_in
             ]
         )
     else:
         df = _fetch_user_txns_df(client, user.user_id)
 
     detected = await asyncio.to_thread(detect_recurring_payments, df)
-    items = [
-        RecurringItem(
-            merchant_name=item["merchant_normalized"],
-            avg_amount=float(item["avg_amount"]),
-            frequency=_map_cadence_to_contract(item["cadence"]),
-            next_expected_at=date.fromisoformat(item["next_due_date"]),
-        )
+    contract_subs = [
+        {
+            "merchant_name": item["merchant_normalized"],
+            "avg_amount": float(item["avg_amount"]),
+            "frequency": _map_cadence_to_contract(item["cadence"]),
+            "next_expected_at": item["next_due_date"],
+            "currency": "INR",
+        }
         for item in detected
     ]
-    return RecurringResponse(subscriptions=items)
+    return {"subscriptions": contract_subs, "items": detected}
 
 
 @router.post("/forecast", response_model=ForecastResponse)
@@ -289,36 +390,77 @@ async def forecast(
     return ForecastResponse(forecast=periods)
 
 
-@router.post("/what-if", response_model=WhatIfResponse)
+@router.post("/what-if")
 async def what_if(
-    payload: WhatIfRequest,
+    payload: FlexibleWhatIfRequest,
     user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
     client: Annotated[Client, Depends(get_user_supabase)],
-) -> WhatIfResponse:
+) -> dict:
     df = _fetch_user_txns_df(client, user.user_id)
     bills = await asyncio.to_thread(detect_recurring_payments, df)
-    expense_delta = float(payload.monthly_expenses) * (
-        float(payload.spending_change_percent) / 100.0
+    profile = _fetch_user_profile(client, user.user_id)
+
+    cash = (
+        float(payload.current_balance)
+        if payload.current_balance is not None
+        else _fetch_user_balance(client, user.user_id)
     )
+    buf = (
+        float(payload.buffer_threshold)
+        if payload.buffer_threshold is not None
+        else float(profile.get("liquidity_buffer_target") or 15000.0)
+    )
+    fallback_income = (
+        float(payload.monthly_income)
+        if payload.monthly_income is not None and payload.monthly_income > 0
+        else float(profile.get("monthly_income_estimate") or 0.0)
+    )
+
+    if payload.spending_change_percent is not None and payload.monthly_expenses is not None:
+        expense_delta = float(payload.monthly_expenses) * (
+            float(payload.spending_change_percent) / 100.0
+        )
+        shocks = {
+            "extra_monthly_emi": max(0.0, expense_delta),
+            "monthly_income_delta": max(0.0, -expense_delta),
+        }
+        sim = await asyncio.to_thread(
+            run_what_if_simulation,
+            df=df,
+            current_balance=cash,
+            recurring_bills=bills,
+            shocks=shocks,
+            buffer_threshold=buf,
+            horizon=30,
+            salary_amount=fallback_income if fallback_income > 0 else None,
+        )
+        base_end = float(sim["baseline"]["day_60_p50"])
+        scen_end = float(sim["simulated"]["day_60_p50"])
+        return {
+            **sim,
+            "current_month_end_balance": round(base_end, 2),
+            "scenario_month_end_balance": round(scen_end, 2),
+            "difference": round(scen_end - base_end, 2),
+            "currency": "INR",
+        }
+
     shocks = {
-        "extra_monthly_emi": max(0.0, expense_delta),
-        "monthly_income_delta": max(0.0, -expense_delta),
+        "extra_monthly_emi": float(payload.extra_monthly_emi),
+        "extra_emi_day": int(payload.extra_emi_day),
+        "one_time_expense": float(payload.one_time_expense),
+        "one_time_day_offset": int(payload.one_time_day_offset),
+        "monthly_income_delta": float(payload.monthly_income_delta),
+        "cancelled_subscriptions": list(payload.cancelled_subscriptions),
     }
-    sim = await asyncio.to_thread(
+    return await asyncio.to_thread(
         run_what_if_simulation,
         df=df,
-        current_balance=float(payload.current_balance),
+        current_balance=cash,
         recurring_bills=bills,
         shocks=shocks,
-        horizon=30,
-        salary_amount=float(payload.monthly_income) if payload.monthly_income > 0 else None,
-    )
-    base_end = float(sim["baseline"]["day_60_p50"])
-    scen_end = float(sim["simulated"]["day_60_p50"])
-    return WhatIfResponse(
-        current_month_end_balance=round(base_end, 2),
-        scenario_month_end_balance=round(scen_end, 2),
-        difference=round(scen_end - base_end, 2),
+        buffer_threshold=buf,
+        horizon=int(payload.horizon),
+        salary_amount=fallback_income if fallback_income > 0 else None,
     )
 
 

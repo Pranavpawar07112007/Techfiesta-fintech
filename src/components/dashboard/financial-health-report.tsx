@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { apiGet } from '@/lib/api-client';
 import {
   Card,
   CardContent,
@@ -94,21 +95,17 @@ export function FinancialHealthReport({
 
   useEffect(() => {
     if (healthData !== undefined) return;
-    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
-    if (!fastapiUrl) return;
 
     let active = true;
     async function loadHealthScore() {
       try {
-        const res = await fetch(`${fastapiUrl}/api/v1/ml/health-score`);
-        if (!res.ok) return;
-        const json: HealthScoreData = await res.json();
+        const json = await apiGet<HealthScoreData>('/api/v1/ml/health-score');
         if (active && typeof json.overall_score === 'number') {
           setFetchedData(json);
           setFetchedSource('live');
         }
       } catch {
-        // Keep preview score when FastAPI isn't reachable yet.
+        // Keep preview score when unauthenticated or FastAPI isn't reachable yet.
       }
     }
     void loadHealthScore();

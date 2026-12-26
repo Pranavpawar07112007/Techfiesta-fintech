@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { apiGet, apiPost } from '@/lib/api-client';
 import {
   FinancialHealthReport,
   type HealthScoreData,
@@ -205,6 +206,21 @@ export default function DashboardPage() {
   const [subscriptions, setSubscriptions] = useState<UpcomingSubscription[]>(
     PREVIEW_SUBSCRIPTIONS
   );
+  const [liveAccounts, setLiveAccounts] = useState<{ balance?: number }[] | null>(
+    null
+  );
+  const [liveTxns, setLiveTxns] = useState<
+    | {
+        id: string;
+        description: string;
+        merchant_name?: string | null;
+        amount: number;
+        category: string;
+        txn_timestamp: string;
+        transaction_type?: string | null;
+      }[]
+    | null
+  >(null);
 
   // User-added transactions synced with localStorage so KPIs stay updated on refresh
   const [addedTxns, setAddedTxns] = useState<RecentTxnItem[]>([]);
@@ -239,46 +255,64 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
-    if (!fastapiUrl) return;
-
     let active = true;
     async function loadDashboardMl() {
-      try {
-        const [healthRes, fcRes, recRes] = await Promise.all([
-          fetch(`${fastapiUrl}/api/v1/ml/health-score`),
-          fetch(`${fastapiUrl}/api/v1/ml/forecast?horizon=60`),
-          fetch(`${fastapiUrl}/api/v1/ml/recurring`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ lookback_days: 180 }),
-          }),
-        ]);
+      const [healthRes, fcRes, recRes, accRes, txRes] = await Promise.allSettled([
+        apiGet<HealthScoreData>('/api/v1/ml/health-score'),
+        apiGet<{ series?: ForecastPoint[]; buffer_threshold?: number }>(
+          '/api/v1/ml/forecast?horizon=60'
+        ),
+        apiPost<{ items?: UpcomingSubscription[] }>('/api/v1/ml/recurring', {
+          lookback_days: 180,
+        }),
+        apiGet<{ accounts?: { balance?: number }[] }>('/api/v1/accounts'),
+        apiGet<{
+          transactions?: {
+            id: string;
+            description: string;
+            merchant_name?: string | null;
+            amount: number;
+            category: string;
+            txn_timestamp: string;
+            transaction_type?: string | null;
+          }[];
+        }>('/api/v1/transactions?limit=100'),
+      ]);
+      if (!active) return;
 
-        if (active && healthRes.ok) {
-          const json: HealthScoreData = await healthRes.json();
-          if (typeof json.overall_score === 'number') {
-            setHealthData(json);
-            setSource('live');
-          }
+      if (healthRes.status === 'fulfilled') {
+        const json = healthRes.value;
+        if (typeof json.overall_score === 'number') {
+          setHealthData(json);
+          setSource('live');
         }
-        if (active && fcRes.ok) {
-          const json = await fcRes.json();
-          if (Array.isArray(json.series) && json.series.length > 0) {
-            setRemoteForecast(json.series);
-            if (typeof json.buffer_threshold === 'number') {
-              setBufferThreshold(json.buffer_threshold);
-            }
+      }
+      if (fcRes.status === 'fulfilled') {
+        const json = fcRes.value;
+        if (Array.isArray(json.series) && json.series.length > 0) {
+          setRemoteForecast(json.series);
+          if (typeof json.buffer_threshold === 'number') {
+            setBufferThreshold(json.buffer_threshold);
           }
+          setSource('live');
         }
-        if (active && recRes.ok) {
-          const json = await recRes.json();
-          if (Array.isArray(json.items) && json.items.length > 0) {
-            setSubscriptions(json.items);
-          }
+      }
+      if (recRes.status === 'fulfilled') {
+        const json = recRes.value;
+        if (Array.isArray(json.items)) {
+          setSubscriptions(json.items);
         }
-      } catch {
-        // Stay in clean preview mode when FastAPI isn't running yet.
+      }
+      if (accRes.status === 'fulfilled' && Array.isArray(accRes.value.accounts)) {
+        setLiveAccounts(accRes.value.accounts);
+        setSource('live');
+      }
+      if (
+        txRes.status === 'fulfilled' &&
+        Array.isArray(txRes.value.transactions)
+      ) {
+        setLiveTxns(txRes.value.transactions);
+        setSource('live');
       }
     }
     void loadDashboardMl();
@@ -287,9 +321,55 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Recompute KPI totals live from any added expenses or income
+  // Recompute KPI totals live from Supabase accounts/transactions (fallback to preview when offline)
   const { totalBalance, monthlyIncome, monthlyExpense, monthlyNetFlow } =
     useMemo(() => {
+      if (liveAccounts !== null || liveTxns !== null) {
+        const now = new Date();
+        const curMonth = now.getMonth();
+        const curYear = now.getFullYear();
+
+        const txns = liveTxns ?? [];
+        const income = txns
+          .filter((t) => {
+            const d = new Date(t.txn_timestamp);
+            const isCredit =
+              (t.transaction_type || '').toLowerCase() === 'income' ||
+              (!t.transaction_type && Number(t.amount) > 0);
+            return (
+              isCredit &&
+              d.getMonth() === curMonth &&
+              d.getFullYear() === curYear
+            );
+          })
+          .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
+
+        const expense = txns
+          .filter((t) => {
+            const d = new Date(t.txn_timestamp);
+            const isDebit =
+              (t.transaction_type || '').toLowerCase() === 'expense' ||
+              (!t.transaction_type && Number(t.amount) < 0);
+            return (
+              isDebit &&
+              d.getMonth() === curMonth &&
+              d.getFullYear() === curYear
+            );
+          })
+          .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
+
+        const balance = (liveAccounts ?? []).reduce(
+          (sum, a) => sum + (Number(a.balance) || 0),
+          0
+        );
+        return {
+          totalBalance: balance,
+          monthlyIncome: income,
+          monthlyExpense: expense,
+          monthlyNetFlow: income - expense,
+        };
+      }
+
       const addedExpense = addedTxns
         .filter((t) => t.txn_type === 'DEBIT')
         .reduce((sum, t) => sum + t.amount, 0);
@@ -306,12 +386,24 @@ export default function DashboardPage() {
         monthlyExpense: expense,
         monthlyNetFlow: income - expense,
       };
-    }, [addedTxns]);
+    }, [liveAccounts, liveTxns, addedTxns]);
 
-  const recentTxns = useMemo(
-    () => [...addedTxns, ...PREVIEW_RECENT_TXNS].slice(0, 8),
-    [addedTxns]
-  );
+  const recentTxns = useMemo<RecentTxnItem[]>(() => {
+    if (liveTxns !== null) {
+      return liveTxns.slice(0, 8).map((t) => ({
+        id: t.id,
+        merchant_normalized: (t.merchant_name || t.description || 'TRANSACTION').toUpperCase(),
+        category: t.category || 'Transfers & Others',
+        amount: Math.abs(Number(t.amount) || 0),
+        txn_type:
+          (t.transaction_type || '').toLowerCase() === 'income'
+            ? 'CREDIT'
+            : 'DEBIT',
+        date: (t.txn_timestamp || '').slice(0, 10),
+      }));
+    }
+    return [...addedTxns, ...PREVIEW_RECENT_TXNS].slice(0, 8);
+  }, [liveTxns, addedTxns]);
 
   const forecastSeries = useMemo(
     () => remoteForecast ?? buildPreviewForecast(totalBalance),
@@ -359,25 +451,29 @@ export default function DashboardPage() {
       // Ignore storage errors
     }
 
-    // Best-effort sync to FastAPI backend when configured
-    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
-    if (fastapiUrl) {
-      try {
-        await fetch(`${fastapiUrl}/api/v1/transactions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            amount: numericAmount,
-            merchant_raw: label,
-            txn_type: txnType,
-            mode: 'UPI',
-            category: categoryInput,
-            txn_timestamp: `${newTxn.date}T12:00:00Z`,
-          }),
-        });
-      } catch {
-        // Already synced locally
-      }
+    // Sync to FastAPI backend using exact TransactionCreate contract + Bearer JWT
+    try {
+      const created = await apiPost<{
+        id: string;
+        description: string;
+        merchant_name?: string | null;
+        amount: number;
+        category: string;
+        txn_timestamp: string;
+        transaction_type?: string | null;
+      }>('/api/v1/transactions', {
+        description: label,
+        merchant_name: label.toUpperCase(),
+        amount: txnType === 'CREDIT' ? numericAmount : -numericAmount,
+        category: categoryInput,
+        transaction_type: txnType === 'CREDIT' ? 'income' : 'expense',
+        payment_method: 'UPI',
+        source: 'manual',
+        txn_timestamp: `${newTxn.date}T12:00:00Z`,
+      });
+      setLiveTxns((prev) => [created, ...(prev ?? [])]);
+    } catch {
+      // Already reflected locally if offline
     }
 
     setIsSaving(false);

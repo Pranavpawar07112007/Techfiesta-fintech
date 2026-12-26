@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { apiPost } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -163,39 +164,30 @@ function ChatbotContent() {
     setInputValue('');
     setIsSubmitting(true);
 
-    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
-
-    // 1. Primary path: tool-grounded Python FastAPI endpoint (POST /api/v1/chat)
-    if (fastapiUrl) {
-      try {
-        const res = await fetch(`${fastapiUrl}/api/v1/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: trimmed,
-            history,
-          }),
-        });
-        if (res.ok) {
-          const data: { reply: string; tools_invoked?: string[] } =
-            await res.json();
-          setSource('live');
-          setMessages((prev) => [
-            ...prev,
-            {
-              role: 'model',
-              content: data.reply,
-              toolsInvoked: Array.isArray(data.tools_invoked)
-                ? data.tools_invoked
-                : [],
-            },
-          ]);
-          setIsSubmitting(false);
-          return;
+    // 1. Primary path: authenticated tool-grounded Python FastAPI endpoint (POST /api/v1/chat)
+    try {
+      const data = await apiPost<{ reply: string; tools_invoked?: string[] }>(
+        '/api/v1/chat',
+        {
+          message: trimmed,
+          history,
         }
-      } catch {
-        // Fall through to deterministic preview below when FastAPI is offline.
-      }
+      );
+      setSource('live');
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'model',
+          content: data.reply,
+          toolsInvoked: Array.isArray(data.tools_invoked)
+            ? data.tools_invoked
+            : [],
+        },
+      ]);
+      setIsSubmitting(false);
+      return;
+    } catch {
+      // Fall through to clear error state when FastAPI is unavailable or unauthenticated.
     }
 
     // 2. Clear error state if backend is unreachable or busy

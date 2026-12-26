@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { apiGet } from '@/lib/api-client';
 import {
   getAnalyticsData,
   type AnalyticsData,
@@ -178,42 +179,44 @@ export default function AnalyticsPage() {
   const [filterMonth, setFilterMonth] = useState<string>('all');
 
   useEffect(() => {
-    const fastapiUrl = process.env.NEXT_PUBLIC_FASTAPI_URL?.replace(/\/$/, '');
-    if (!fastapiUrl) return;
-
     let active = true;
     async function loadMlAnalytics() {
-      try {
-        const [fcRes, driftRes, txRes] = await Promise.all([
-          fetch(`${fastapiUrl}/api/v1/ml/forecast?horizon=60&buffer=15000`),
-          fetch(`${fastapiUrl}/api/v1/ml/drift`),
-          fetch(`${fastapiUrl}/api/v1/transactions`),
-        ]);
-        if (active && fcRes.ok) {
-          const fcJson = await fcRes.json();
-          if (Array.isArray(fcJson.series) && fcJson.series.length > 0) {
-            setForecastSeries(fcJson.series);
-            if (typeof fcJson.buffer_threshold === 'number') {
-              setBufferThreshold(fcJson.buffer_threshold);
-            }
-            setMlSource('live');
+      const [fcRes, driftRes, txRes] = await Promise.allSettled([
+        apiGet<{ series?: ForecastPoint[]; buffer_threshold?: number }>(
+          '/api/v1/ml/forecast?horizon=60&buffer=15000'
+        ),
+        apiGet<{ alerts?: DriftAlert[]; anomalies?: AnomalyItem[] }>(
+          '/api/v1/ml/drift'
+        ),
+        apiGet<{ transactions?: AnalyticsTransaction[] } | AnalyticsTransaction[]>(
+          '/api/v1/transactions?limit=500'
+        ),
+      ]);
+      if (!active) return;
+
+      if (fcRes.status === 'fulfilled') {
+        const fcJson = fcRes.value;
+        if (Array.isArray(fcJson.series) && fcJson.series.length > 0) {
+          setForecastSeries(fcJson.series);
+          if (typeof fcJson.buffer_threshold === 'number') {
+            setBufferThreshold(fcJson.buffer_threshold);
           }
+          setMlSource('live');
         }
-        if (active && driftRes.ok) {
-          const driftJson = await driftRes.json();
-          if (Array.isArray(driftJson.alerts)) setDriftAlerts(driftJson.alerts);
-          if (Array.isArray(driftJson.anomalies))
-            setAnomalies(driftJson.anomalies);
+      }
+      if (driftRes.status === 'fulfilled') {
+        const driftJson = driftRes.value;
+        if (Array.isArray(driftJson.alerts)) setDriftAlerts(driftJson.alerts);
+        if (Array.isArray(driftJson.anomalies))
+          setAnomalies(driftJson.anomalies);
+      }
+      if (txRes.status === 'fulfilled') {
+        const txJson = txRes.value;
+        const rows = Array.isArray(txJson) ? txJson : txJson.transactions;
+        if (Array.isArray(rows) && rows.length > 0) {
+          setTransactions(rows);
+          setMlSource('live');
         }
-        if (active && txRes.ok) {
-          const txJson = await txRes.json();
-          const rows = Array.isArray(txJson) ? txJson : txJson.transactions;
-          if (Array.isArray(rows) && rows.length > 0) {
-            setTransactions(rows);
-          }
-        }
-      } catch {
-        // Keep preview fallback when backend is offline.
       }
     }
     void loadMlAnalytics();

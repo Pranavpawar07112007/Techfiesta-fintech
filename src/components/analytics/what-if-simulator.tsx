@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { apiPost } from '@/lib/api-client';
 import {
   CartesianGrid,
   LabelList,
@@ -456,27 +457,23 @@ export function WhatIfSimulator() {
   useEffect(() => {
     let active = true;
     async function loadRecurring() {
-      if (!fastapiUrl) return;
       try {
-        const res = await fetch(`${fastapiUrl}/api/v1/ml/recurring`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lookback_days: 180 }),
-        });
-        if (!res.ok) return;
-        const json = await res.json();
+        const json = await apiPost<{ items?: RecurringItem[] }>(
+          '/api/v1/ml/recurring',
+          { lookback_days: 180 }
+        );
         if (active && Array.isArray(json.items) && json.items.length > 0) {
           setRecurringItems(json.items);
         }
       } catch {
-        // Keep local preview items when backend is offline.
+        // Keep local preview items when unauthenticated or backend is offline.
       }
     }
     void loadRecurring();
     return () => {
       active = false;
     };
-  }, [fastapiUrl]);
+  }, []);
 
   const hasSimulation =
     extraEmi !== 0 ||
@@ -486,26 +483,18 @@ export function WhatIfSimulator() {
 
   // Debounced live FastAPI call only (local preview stays instant at 60fps!)
   useEffect(() => {
-    if (!fastapiUrl) return;
     const timer = setTimeout(async () => {
       setIsUpdating(true);
       try {
-        const res = await fetch(`${fastapiUrl}/api/v1/ml/what-if`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            extra_monthly_emi: extraEmi,
-            one_time_expense: oneTimeExpense,
-            one_time_day_offset: oneTimeDayOffset,
-            monthly_income_delta: incomeDelta,
-            cancelled_subscriptions: cancelledSubs,
-          }),
+        const json = await apiPost<WhatIfResponse>('/api/v1/ml/what-if', {
+          extra_monthly_emi: extraEmi,
+          one_time_expense: oneTimeExpense,
+          one_time_day_offset: oneTimeDayOffset,
+          monthly_income_delta: incomeDelta,
+          cancelled_subscriptions: cancelledSubs,
         });
-        if (res.ok) {
-          const json: WhatIfResponse = await res.json();
-          setLiveResult(json);
-          setDataSource('live');
-        }
+        setLiveResult(json);
+        setDataSource('live');
       } catch {
         setLiveResult(null);
         setDataSource('preview');
@@ -521,7 +510,6 @@ export function WhatIfSimulator() {
     oneTimeDayOffset,
     incomeDelta,
     cancelledSubs,
-    fastapiUrl,
   ]);
 
   const result = dataSource === 'live' && liveResult ? liveResult : localResult;
