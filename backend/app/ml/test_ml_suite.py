@@ -216,3 +216,154 @@ def test_model_6_health_score_exact():
     json.dumps(stressed, allow_nan=False)
     assert healthy["overall_score"] == pytest.approx(86.0, abs=0.1)
     assert stressed["overall_score"] == pytest.approx(21.1, abs=0.1)
+
+
+def test_subcategorizer_pii_cache_reuse_and_fallback(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import app.ml.subcategorizer as submod
+
+    # Reset cache so test is deterministic
+    submod._SUBCAT_CACHE.clear()
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-offline")
+    monkeypatch.setenv("ENABLE_AI_SUBCATEGORY", "true")
+
+    captured_prompts: list[str] = []
+
+    def fake_generate_content(*, model, contents, config):
+        captured_prompts.append(contents)
+        parsed = submod.SubcatBatchResponse(
+            items=[
+                submod.SubcatItem(key="k0", subcategory="cafes & coffee", confidence=0.94),
+                submod.SubcatItem(key="k1", subcategory="turf & sports booking", confidence=0.89),
+            ]
+        )
+        resp = MagicMock()
+        resp.parsed = parsed
+        resp.text = None
+        return resp
+
+    fake_client = MagicMock()
+    fake_client.models.generate_content.side_effect = fake_generate_content
+    monkeypatch.setattr(submod, "_build_client", lambda: fake_client)
+
+    # Include raw PII fields on input dict to verify they are NEVER forwarded to Gemini
+    items = [
+        {
+            "parent_category": "Food & Dining",
+            "merchant_normalized": "THIRD WAVE COFFEE",
+            "amount": 380.0,
+            "txn_type": "DEBIT",
+            "narration": "UPI/DR/439012345678/9876543210/user@okicici",
+            "account_number": "1234567890123456",
+        },
+        {
+            "parent_category": "Entertainment & Recreation",
+            "merchant_normalized": "PLAYO TURF PUNE",
+            "amount": 1200.0,
+            "txn_type": "DEBIT",
+            "utr": "439012345678",
+        },
+        # Local zero-LLM fast paths
+        {
+            "parent_category": "Transfers & Others",
+            "merchant_normalized": "P2P_TRANSFER ROHIT",
+            "amount": 500.0,
+            "txn_type": "DEBIT",
+        },
+        {
+            "parent_category": "Transfers & Others",
+            "merchant_normalized": "ATM CASH WDL",
+            "amount": 2000.0,
+            "txn_type": "DEBIT",
+        },
+        {
+            "parent_category": "Income",
+            "merchant_normalized": "CAPGEMINI SALARY",
+            "amount": 85000.0,
+            "txn_type": "CREDIT",
+        },
+    ]
+    existing = {"Food & Dining": ["Cafes & Coffee", "Food Delivery"]}
+
+    first = submod.infer_subcategories_batch(items, existing_by_parent=existing)
+    assert len(captured_prompts) == 1
+    assert first[0]["subcategory"] == "Cafes & Coffee"
+    assert first[0]["subcategory_source"] == "gemini"
+    assert first[1]["subcategory"] == "Turf & Sports Booking"
+    assert first[2] == {"subcategory": "Peer-to-Peer UPI", "subcategory_confidence": 1.0, "subcategory_source": "rule"}
+    assert first[3] == {"subcategory": "ATM Cash Withdrawal", "subcategory_confidence": 1.0, "subcategory_source": "rule"}
+    assert first[4] == {"subcategory": "Salary & Payroll", "subcategory_confidence": 1.0, "subcategory_source": "rule"}
+
+    # Verify zero raw PII leaked into prompt payload & existing_subcategories included
+    prompt_text = captured_prompts[0]
+    assert "9876543210" not in prompt_text
+    assert "@okicici" not in prompt_text
+    assert "439012345678" not in prompt_text
+    assert "1234567890123456" not in prompt_text
+    assert "380.0" not in prompt_text
+    assert "Cafes & Coffee" in prompt_text
+    assert "Food Delivery" in prompt_text
+
+    # Second call on repeated merchants must hit cache (still only 1 Gemini call total!)
+    second = submod.infer_subcategories_batch(items[:2], existing_by_parent=existing)
+    assert len(captured_prompts) == 1
+    assert second[0]["subcategory_source"] == "cache"
+    assert second[1]["subcategory_source"] == "cache"
+
+    # Graceful fallback on missing GEMINI_API_KEY
+    submod._SUBCAT_CACHE.clear()
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    fb_missing = submod.infer_subcategories_batch(items[:1])
+    assert fb_missing[0]["subcategory"] == "General"
+    assert fb_missing[0]["subcategory_confidence"] == 0.0
+    assert fb_missing[0]["subcategory_source"] == "fallback"
+
+    # Graceful fallback on Gemini API exception
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-offline")
+    fake_client.models.generate_content.side_effect = RuntimeError("timeout")
+    fb_err = submod.infer_subcategories_batch(items[:1])
+    assert fb_err[0]["subcategory"] == "General"
+    assert fb_err[0]["subcategory_source"] == "fallback"
+
+
+def test_categorize_transactions_batch_single_llm_pass(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import app.ml.subcategorizer as submod
+    from app.ml.categorizer import categorize_transactions_batch
+
+    submod._SUBCAT_CACHE.clear()
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-offline")
+    monkeypatch.setenv("ENABLE_AI_SUBCATEGORY", "true")
+
+    call_count = 0
+
+    def fake_generate(*, model, contents, config):
+        nonlocal call_count
+        call_count += 1
+        data = json.loads(contents)
+        resp = MagicMock()
+        resp.parsed = submod.SubcatBatchResponse(
+            items=[
+                submod.SubcatItem(key=it["key"], subcategory="Quick Commerce", confidence=0.92)
+                for it in data["items"]
+            ]
+        )
+        resp.text = None
+        return resp
+
+    fake_client = MagicMock()
+    fake_client.models.generate_content.side_effect = fake_generate
+    monkeypatch.setattr(submod, "_build_client", lambda: fake_client)
+
+    rows = [
+        {"merchant_raw": "SWIGGY INSTAMART", "narration": "SWIGGY INSTAMART", "amount": 420.0, "txn_type": "DEBIT"},
+        {"merchant_raw": "SWIGGY INSTAMART", "narration": "SWIGGY INSTAMART", "amount": 510.0, "txn_type": "DEBIT"},
+        {"merchant_raw": "ZEPTO NOW", "narration": "ZEPTO NOW", "amount": 350.0, "txn_type": "DEBIT"},
+    ]
+    out = categorize_transactions_batch(rows, include_subcategory=True)
+    assert len(out) == 3
+    assert call_count == 1
+    assert all(r["subcategory"] == "Quick Commerce" for r in out)
+    assert all("category" in r for r in out)

@@ -163,6 +163,8 @@ def categorize_transaction(
     amount: float,
     txn_type: str,
     user_rules: dict[str, str] | None = None,
+    include_subcategory: bool = False,
+    existing_subcategories: list[str] | None = None,
 ) -> dict[str, Any]:
     """Categorize a single Indian bank/UPI transaction using the 3-tier hybrid engine.
 
@@ -174,16 +176,24 @@ def categorize_transaction(
             "source": "rule" | "tfidf",
             "needs_review": bool,
         }
+        When `include_subcategory=True`, also includes:
+        {
+            "subcategory": str,
+            "subcategory_confidence": float,
+            "subcategory_source": str,
+        }
     """
     raw_source = merchant_raw or narration or ""
     merchant_norm = normalize_merchant(raw_source)
     narration_upper = (narration or "").upper()
 
+    result: dict[str, Any] | None = None
+
     # Tier 1a: User-defined rules (highest priority)
     if user_rules:
         user_cat = _match_user_rules(merchant_norm, user_rules)
         if user_cat:
-            return {
+            result = {
                 "merchant_normalized": merchant_norm,
                 "category": user_cat,
                 "confidence": 1.0,
@@ -192,33 +202,100 @@ def categorize_transaction(
             }
 
     # Tier 1b: Curated high-precision Indian merchant rules
-    curated_cat = _match_curated_rules(merchant_norm, narration_upper, txn_type)
-    if curated_cat:
-        return {
-            "merchant_normalized": merchant_norm,
-            "category": curated_cat,
-            "confidence": 1.0,
-            "source": "rule",
-            "needs_review": False,
-        }
+    if result is None:
+        curated_cat = _match_curated_rules(merchant_norm, narration_upper, txn_type)
+        if curated_cat:
+            result = {
+                "merchant_normalized": merchant_norm,
+                "category": curated_cat,
+                "confidence": 1.0,
+                "source": "rule",
+                "needs_review": False,
+            }
 
     # Tier 2: TF-IDF + LogisticRegression classifier
-    model_input = build_model_input(
-        f"{merchant_raw or ''} {narration or ''}".strip(),
-        amount=amount,
-        txn_type=txn_type,
-    )
-    model = _get_model()
-    proba = model.predict_proba([model_input])[0]
-    best_idx = int(proba.argmax())
-    category = str(model.classes_[best_idx])
-    confidence = round(float(proba[best_idx]), 3)
+    if result is None:
+        model_input = build_model_input(
+            f"{merchant_raw or ''} {narration or ''}".strip(),
+            amount=amount,
+            txn_type=txn_type,
+        )
+        model = _get_model()
+        proba = model.predict_proba([model_input])[0]
+        best_idx = int(proba.argmax())
+        category = str(model.classes_[best_idx])
+        confidence = round(float(proba[best_idx]), 3)
 
-    # Tier 3: Review gate
-    return {
-        "merchant_normalized": merchant_norm,
-        "category": category,
-        "confidence": confidence,
-        "source": "tfidf",
-        "needs_review": confidence < _REVIEW_THRESHOLD,
-    }
+        # Tier 3: Review gate
+        result = {
+            "merchant_normalized": merchant_norm,
+            "category": category,
+            "confidence": confidence,
+            "source": "tfidf",
+            "needs_review": confidence < _REVIEW_THRESHOLD,
+        }
+
+    if include_subcategory:
+        from app.ml.subcategorizer import infer_subcategory
+
+        sub = infer_subcategory(
+            parent_category=result["category"],
+            merchant_normalized=result["merchant_normalized"],
+            amount=amount,
+            txn_type=txn_type,
+            existing_subcategories=existing_subcategories,
+        )
+        result.update(sub)
+
+    return result
+
+
+def categorize_transactions_batch(
+    rows: list[dict[str, Any]],
+    user_rules: dict[str, str] | None = None,
+    existing_by_parent: dict[str, list[str]] | None = None,
+    include_subcategory: bool = True,
+) -> list[dict[str, Any]]:
+    """Run Tier 1 + Tier 2 locally on all rows, then batch-infer AI sub-categories once."""
+    if not rows:
+        return []
+
+    results: list[dict[str, Any]] = []
+    subcat_inputs: list[dict[str, Any]] = []
+
+    for row in rows:
+        m_raw = str(row.get("merchant_raw") or "")
+        narration = str(row.get("narration") or row.get("narration_scrubbed") or "")
+        amount = float(row.get("amount") or 0.0)
+        txn_type = str(row.get("txn_type") or "DEBIT")
+
+        base = categorize_transaction(
+            merchant_raw=m_raw,
+            narration=narration,
+            amount=amount,
+            txn_type=txn_type,
+            user_rules=user_rules,
+            include_subcategory=False,
+        )
+        results.append(base)
+        if include_subcategory:
+            subcat_inputs.append(
+                {
+                    "parent_category": base["category"],
+                    "merchant_normalized": base["merchant_normalized"],
+                    "amount": amount,
+                    "txn_type": txn_type,
+                }
+            )
+
+    if include_subcategory and subcat_inputs:
+        from app.ml.subcategorizer import infer_subcategories_batch
+
+        sub_results = infer_subcategories_batch(
+            items=subcat_inputs,
+            existing_by_parent=existing_by_parent,
+        )
+        for base, sub in zip(results, sub_results):
+            base.update(sub)
+
+    return results
