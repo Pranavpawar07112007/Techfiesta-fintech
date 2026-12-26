@@ -1,10 +1,12 @@
 import os
 
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from dotenv import load_dotenv
 
 from app.routers.accounts import router as accounts_router
+from app.routers.chat import router as chat_router
+from app.routers.ingest import router as ingest_router
 from app.routers.ml import router as ml_router
 from app.routers.subscriptions import router as subscriptions_router
 from app.routers.transactions import router as transactions_router
@@ -27,24 +29,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Explicitly mount all 6 FinSaathi routers
 app.include_router(accounts_router)
 app.include_router(transactions_router)
 app.include_router(subscriptions_router)
 app.include_router(ml_router)
-
-try:
-    from app.routers.ingest import router as ingest_router
-except ImportError:
-    pass
-else:
-    app.include_router(ingest_router)
-
-try:
-    from app.routers.chat import router as chat_router
-except ImportError:
-    pass
-else:
-    app.include_router(chat_router)
+app.include_router(ingest_router)
+app.include_router(chat_router)
 
 
 @app.get("/")

@@ -1,19 +1,34 @@
-from calendar import monthrange
-from datetime import date, timedelta
-from math import isfinite
-from typing import Annotated, TypeVar
+"""Live ML FastAPI router wired directly to backend/app/ml/ (Models 1-6).
 
+All CPU-bound ML calls are offloaded with `asyncio.to_thread(...)`, and
+user-scoped database reads/writes go through `get_user_supabase` (Postgres RLS).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+from math import isfinite
+from typing import Annotated
+
+import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, status
 from postgrest.exceptions import APIError
-from pydantic import BaseModel
 from supabase import Client
 
 from app.core.auth import AuthUser, verify_supabase_jwt
 from app.core.db_errors import raise_database_error
 from app.core.supabase_client import get_user_supabase
+from app.ml.categorizer import categorize_transaction
+from app.ml.drift import detect_category_drift
+from app.ml.forecaster import forecast_cashflow_60d, run_what_if_simulation
+from app.ml.health_score import compute_health_score, compute_health_score_from_df
+from app.ml.recurring import detect_recurring_payments
 from app.schemas.contracts import (
     CategorizeRequest,
     CategorizeResponse,
+    DriftRequest,
+    DriftResponse,
     FeedbackRequest,
     FeedbackResponse,
     ForecastPeriod,
@@ -27,41 +42,7 @@ from app.schemas.contracts import (
     RecurringResponse,
     WhatIfRequest,
     WhatIfResponse,
-    DriftRequest,
-    DriftResponse,
 )
-
-
-try:
-    from app.ml.categorization import categorize_transaction as _categorize
-except ImportError:
-    _categorize = None
-
-try:
-    from app.ml.recurring import detect_recurring_transactions as _recurring
-except ImportError:
-    _recurring = None
-
-try:
-    from app.ml.forecast import forecast_cash_flow as _forecast
-except ImportError:
-    _forecast = None
-
-try:
-    from app.ml.what_if import simulate_scenario as _what_if
-except ImportError:
-    _what_if = None
-
-try:
-    from app.ml.drift import detect_drift as _drift
-except ImportError:
-    _drift = None
-
-try:
-    from app.ml.health_score import calculate_health_score as _health_score
-except ImportError:
-    _health_score = None
-
 
 router = APIRouter(
     prefix="/api/v1/ml",
@@ -70,39 +51,126 @@ router = APIRouter(
 )
 
 
-def _month_offset(start: date, offset: int) -> date:
-    month_index = start.month - 1 + offset
-    year = start.year + month_index // 12
-    month = month_index % 12 + 1
-    day = min(start.day, monthrange(year, month)[1])
-    return date(year, month, day)
+def _rows_to_ml_df(rows: list[dict]) -> pd.DataFrame:
+    """Adapt Supabase transaction rows (Durvesh schema) to ML DataFrame columns."""
+    if not rows:
+        return pd.DataFrame(
+            columns=["txn_type", "merchant_normalized", "category", "amount", "txn_timestamp"]
+        )
+    adapted: list[dict] = []
+    for r in rows:
+        raw_amt = r.get("amount")
+        try:
+            amt = float(raw_amt)
+        except (TypeError, ValueError):
+            continue
+        if not isfinite(amt):
+            continue
+        raw_type = str(r.get("transaction_type") or r.get("txn_type") or "").strip().lower()
+        if raw_type in {"income", "credit", "cr"} or amt > 0 and not raw_type:
+            txn_type = "CREDIT"
+        else:
+            txn_type = "DEBIT"
+        merchant = str(
+            r.get("merchant_normalized")
+            or r.get("merchant_name")
+            or r.get("description")
+            or "UNKNOWN"
+        ).strip().upper()
+        adapted.append(
+            {
+                "txn_type": txn_type,
+                "merchant_normalized": merchant,
+                "category": str(r.get("category") or "Transfers & Others"),
+                "amount": abs(amt),
+                "txn_timestamp": r.get("txn_timestamp"),
+            }
+        )
+    return pd.DataFrame(adapted)
 
 
-ModelT = TypeVar("ModelT", bound=BaseModel)
-
-
-def _safe_result(data: dict[str, object], model: type[ModelT]) -> ModelT:
+def _fetch_user_txns_df(client: Client, user_id: str, limit: int = 1000) -> pd.DataFrame:
     try:
-        return model.model_validate(data)
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="ML service returned an invalid response",
-        ) from exc
+        res = (
+            client.table("transactions")
+            .select("*")
+            .eq("user_id", user_id)
+            .order("txn_timestamp", desc=False)
+            .limit(limit)
+            .execute()
+        )
+    except APIError as exc:
+        raise_database_error(exc)
+    return _rows_to_ml_df(res.data or [])
+
+
+def _fetch_user_balance(client: Client, user_id: str) -> float:
+    try:
+        res = (
+            client.table("accounts")
+            .select("balance")
+            .eq("user_id", user_id)
+            .execute()
+        )
+    except APIError as exc:
+        raise_database_error(exc)
+    total = 0.0
+    for row in res.data or []:
+        try:
+            v = float(row.get("balance") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if isfinite(v):
+            total += v
+    return round(total, 2)
+
+
+def _fetch_user_rules(client: Client, user_id: str) -> dict[str, str]:
+    try:
+        res = (
+            client.table("merchant_rules")
+            .select("merchant_name,category")
+            .eq("user_id", user_id)
+            .execute()
+        )
+    except APIError as exc:
+        raise_database_error(exc)
+    return {
+        str(r["merchant_name"]): str(r["category"])
+        for r in (res.data or [])
+        if r.get("merchant_name") and r.get("category")
+    }
+
+
+def _map_cadence_to_contract(cadence: str) -> str:
+    return "annual" if cadence == "yearly" else cadence
 
 
 @router.post("/categorize", response_model=CategorizeResponse)
-def categorize(payload: CategorizeRequest) -> CategorizeResponse:
-    if _categorize is not None:
-        return _safe_result(_categorize(**payload.model_dump()), CategorizeResponse)
-    description = (payload.merchant_name or payload.description).lower()
-    category = "Food & Dining" if any(
-        word in description for word in ("swiggy", "zomato", "restaurant", "cafe")
-    ) else "Shopping"
+async def categorize(
+    payload: CategorizeRequest,
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+) -> CategorizeResponse:
+    user_rules = _fetch_user_rules(client, user.user_id)
+    amount = float(payload.amount) if payload.amount is not None else 0.0
+    txn_type = "CREDIT" if amount > 0 else "DEBIT"
+    result = await asyncio.to_thread(
+        categorize_transaction,
+        merchant_raw=payload.merchant_name or payload.description,
+        narration=payload.description,
+        amount=abs(amount),
+        txn_type=txn_type,
+        user_rules=user_rules,
+    )
     return CategorizeResponse(
-        category=category,
-        confidence=0.72,
-        rationale="Provisional category based on the transaction description.",
+        category=result["category"],
+        confidence=float(result["confidence"]),
+        rationale=(
+            f"Matched via {result['source']} "
+            f"(normalized: {result['merchant_normalized']}, "
+            f"needs_review={result['needs_review']})."
+        ),
     )
 
 
@@ -148,158 +216,186 @@ def submit_feedback(
 
 
 @router.post("/recurring", response_model=RecurringResponse)
-def recurring(payload: RecurringRequest) -> RecurringResponse:
-    if _recurring is not None:
-        return _safe_result(_recurring(**payload.model_dump()), RecurringResponse)
+async def recurring(
+    payload: RecurringRequest,
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+) -> RecurringResponse:
+    if payload.transactions:
+        df = pd.DataFrame(
+            [
+                {
+                    "txn_type": "DEBIT",
+                    "merchant_normalized": t.merchant_name.strip().upper(),
+                    "category": "Transfers & Others",
+                    "amount": float(t.amount),
+                    "txn_timestamp": t.txn_timestamp,
+                }
+                for t in payload.transactions
+            ]
+        )
+    else:
+        df = _fetch_user_txns_df(client, user.user_id)
 
-    grouped: dict[str, list[RecurringItem]] = {}
-    for transaction in payload.transactions:
-        grouped.setdefault(transaction.merchant_name.strip().lower(), []).append(
-            transaction
+    detected = await asyncio.to_thread(detect_recurring_payments, df)
+    items = [
+        RecurringItem(
+            merchant_name=item["merchant_normalized"],
+            avg_amount=float(item["avg_amount"]),
+            frequency=_map_cadence_to_contract(item["cadence"]),
+            next_expected_at=date.fromisoformat(item["next_due_date"]),
         )
-    detected: list[RecurringItem] = []
-    for merchant_name, entries in grouped.items():
-        if len(entries) < 2:
-            continue
-        dates = sorted(entry.txn_timestamp.date() for entry in entries)
-        gaps = [(right - left).days for left, right in zip(dates, dates[1:])]
-        average_gap = sum(gaps) / len(gaps)
-        frequency = (
-            "weekly" if average_gap < 10 else
-            "monthly" if average_gap < 45 else
-            "quarterly" if average_gap < 120 else "annual"
-        )
-        avg_amount = sum(entry.amount / len(entries) for entry in entries)
-        detected.append(
-            RecurringItem(
-                merchant_name=merchant_name,
-                avg_amount=avg_amount,
-                frequency=frequency,
-                next_expected_at=dates[-1] + timedelta(days=round(average_gap)),
-            )
-        )
-    if not payload.transactions and _recurring is None:
-        detected.append(
-            RecurringItem(
-                merchant_name="Example UPI subscription",
-                avg_amount=499.0,
-                frequency="monthly",
-                next_expected_at=_month_offset(date.today(), 1),
-            )
-        )
-    return RecurringResponse(subscriptions=detected)
+        for item in detected
+    ]
+    return RecurringResponse(subscriptions=items)
 
 
 @router.post("/forecast", response_model=ForecastResponse)
-def forecast(payload: ForecastRequest) -> ForecastResponse:
-    if _forecast is not None:
-        return _safe_result(_forecast(**payload.model_dump()), ForecastResponse)
-
+async def forecast(
+    payload: ForecastRequest,
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+) -> ForecastResponse:
+    df = _fetch_user_txns_df(client, user.user_id)
+    bills = await asyncio.to_thread(detect_recurring_payments, df)
+    current_balance = (
+        float(payload.current_balance)
+        if payload.current_balance != 0
+        else _fetch_user_balance(client, user.user_id)
+    )
+    horizon_days = max(30, min(int(payload.months) * 30, 365))
+    fc = await asyncio.to_thread(
+        forecast_cashflow_60d,
+        df=df,
+        current_balance=current_balance,
+        recurring_bills=bills,
+        salary_amount=float(payload.monthly_income) if payload.monthly_income > 0 else None,
+        horizon=horizon_days,
+    )
+    # Sample month-end checkpoints from the live daily probabilistic series
+    series = fc["series"]
     periods: list[ForecastPeriod] = []
-    balance = payload.current_balance
-    today = date.today()
-    for offset in range(1, payload.months + 1):
-        balance += payload.monthly_income - payload.monthly_expenses
-        if not isfinite(balance):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Forecast values must remain finite",
-            )
-        month = _month_offset(today.replace(day=1), offset)
+    for m in range(1, payload.months + 1):
+        idx = min(len(series) - 1, m * 30 - 1)
+        pt = series[idx]
         periods.append(
             ForecastPeriod(
-                month=month.strftime("%Y-%m"),
-                projected_balance=balance,
-                expected_income=payload.monthly_income,
-                expected_expenses=payload.monthly_expenses,
+                month=pt["date"][:7],
+                projected_balance=float(pt["p50"]),
+                expected_income=float(payload.monthly_income),
+                expected_expenses=float(payload.monthly_expenses),
             )
         )
     return ForecastResponse(forecast=periods)
 
 
 @router.post("/what-if", response_model=WhatIfResponse)
-def what_if(payload: WhatIfRequest) -> WhatIfResponse:
-    if _what_if is not None:
-        return _safe_result(_what_if(**payload.model_dump()), WhatIfResponse)
-
-    current = payload.current_balance + payload.monthly_income - payload.monthly_expenses
-    scenario_expenses = payload.monthly_expenses * (
-        1 + payload.spending_change_percent / 100
+async def what_if(
+    payload: WhatIfRequest,
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+) -> WhatIfResponse:
+    df = _fetch_user_txns_df(client, user.user_id)
+    bills = await asyncio.to_thread(detect_recurring_payments, df)
+    expense_delta = float(payload.monthly_expenses) * (
+        float(payload.spending_change_percent) / 100.0
     )
-    scenario = payload.current_balance + payload.monthly_income - scenario_expenses
-    difference = scenario - current
-    if not isfinite(current) or not isfinite(scenario) or not isfinite(difference):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Scenario values must remain finite",
-        )
+    shocks = {
+        "extra_monthly_emi": max(0.0, expense_delta),
+        "monthly_income_delta": max(0.0, -expense_delta),
+    }
+    sim = await asyncio.to_thread(
+        run_what_if_simulation,
+        df=df,
+        current_balance=float(payload.current_balance),
+        recurring_bills=bills,
+        shocks=shocks,
+        horizon=30,
+        salary_amount=float(payload.monthly_income) if payload.monthly_income > 0 else None,
+    )
+    base_end = float(sim["baseline"]["day_60_p50"])
+    scen_end = float(sim["simulated"]["day_60_p50"])
     return WhatIfResponse(
-        current_month_end_balance=current,
-        scenario_month_end_balance=scenario,
-        difference=difference,
+        current_month_end_balance=round(base_end, 2),
+        scenario_month_end_balance=round(scen_end, 2),
+        difference=round(scen_end - base_end, 2),
     )
 
 
 @router.post("/drift", response_model=DriftResponse)
-def drift(payload: DriftRequest) -> DriftResponse:
-    if _drift is not None:
-        return _safe_result(_drift(**payload.model_dump()), DriftResponse)
-
-    if payload.baseline_expense_total == 0:
-        score = 0.0 if payload.recent_expense_total == 0 else 1.0
-    else:
-        score = abs(
-            payload.recent_expense_total - payload.baseline_expense_total
-        ) / payload.baseline_expense_total
-    if not isfinite(score):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Drift score must remain finite",
+async def drift(
+    payload: DriftRequest,
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+) -> DriftResponse:
+    df = _fetch_user_txns_df(client, user.user_id)
+    res = await asyncio.to_thread(detect_category_drift, df)
+    alerts = res.get("alerts", [])
+    if alerts:
+        top = alerts[0]
+        score = round(float(top["pct_change"]) / 100.0, 4)
+        return DriftResponse(
+            drift_detected=True,
+            drift_score=max(0.0, score),
+            summary=(
+                f"ADWIN detected +{top['pct_change']}% spending shift in "
+                f"{top['category']} on {top['detected_at']}."
+            ),
         )
+    # Fallback ratio summary when user has < 15 days of history for ADWIN
+    if payload.baseline_expense_total > 0:
+        score = abs(
+            float(payload.recent_expense_total) - float(payload.baseline_expense_total)
+        ) / float(payload.baseline_expense_total)
+    else:
+        score = 0.0
     return DriftResponse(
-        drift_detected=score >= 0.25,
-        drift_score=score,
-        summary=(
-            "Recent spending is meaningfully different from the baseline."
-            if score >= 0.25 else "Recent spending is near the baseline."
-        ),
+        drift_detected=False,
+        drift_score=round(max(0.0, score), 4),
+        summary="No category lifestyle-creep drift detected by River ADWIN.",
     )
 
 
 @router.post("/health-score", response_model=HealthScoreResponse)
-def health_score(payload: HealthScoreRequest) -> HealthScoreResponse:
-    if _health_score is not None:
-        return _safe_result(_health_score(**payload.model_dump()), HealthScoreResponse)
-
-    income = payload.monthly_income
-    expense_ratio = payload.monthly_expenses / income if income else 1.0
-    savings_months = (
-        payload.savings_balance / payload.monthly_expenses
-        if payload.monthly_expenses else 6.0
-    )
-    debt_ratio = payload.debt_balance / income if income else 1.0
-    score = round(
-        max(
-            0.0,
-            min(
-                100.0,
-                70 - max(0, expense_ratio - 0.5) * 40
-                + min(savings_months, 6) * 4
-                - min(debt_ratio, 2) * 8,
-            ),
+async def health_score(
+    payload: HealthScoreRequest,
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+) -> HealthScoreResponse:
+    if payload.monthly_income > 0 or payload.monthly_expenses > 0:
+        result = await asyncio.to_thread(
+            compute_health_score,
+            monthly_income=float(payload.monthly_income),
+            monthly_fixed=float(payload.monthly_expenses) * 0.5,
+            monthly_variable=float(payload.monthly_expenses) * 0.5,
+            liquid_cash=float(payload.savings_balance),
+            monthly_debt_emi=float(payload.debt_balance) * 0.05,
         )
-    )
+    else:
+        df = _fetch_user_txns_df(client, user.user_id)
+        bills = await asyncio.to_thread(detect_recurring_payments, df)
+        cash = _fetch_user_balance(client, user.user_id)
+        result = await asyncio.to_thread(
+            compute_health_score_from_df,
+            df=df,
+            liquid_cash=cash,
+            recurring_bills=bills,
+        )
+
+    score = int(round(result["overall_score"]))
     band = (
-        "excellent" if score >= 80 else
-        "good" if score >= 65 else
-        "fair" if score >= 45 else "needs_attention"
+        "excellent"
+        if score >= 80
+        else "good"
+        if score >= 65
+        else "fair"
+        if score >= 45
+        else "needs_attention"
     )
     factors = [
-        "Monthly expenses are within a manageable range."
-        if expense_ratio <= 0.8 else
-        "Review monthly spending to improve cash flow.",
-        "Savings provide a useful emergency buffer."
-        if savings_months >= 3 else
-        "Build an emergency buffer for essential expenses.",
+        f"Savings rate: {result['savings_rate_pct']}%",
+        f"Emergency runway: {result['emergency_runway_months']} months",
+        f"Debt-to-income: {result['dti_pct']}%",
+        f"Fixed obligations ratio: {result['fixed_ratio_pct']}%",
     ]
     return HealthScoreResponse(score=score, band=band, factors=factors)
