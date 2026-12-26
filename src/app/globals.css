@@ -10,52 +10,58 @@ body {
 .chatbot-response p:not(:last-child) {
   margin-bottom: 0.75rem;
 }
+
 .chatbot-response ul,
 .chatbot-response ol {
   margin-left: 1.5rem;
   margin-bottom: 0.75rem;
 }
+
 .chatbot-response ul {
   list-style-type: disc;
 }
+
 .chatbot-response ol {
   list-style-type: decimal;
 }
+
 .chatbot-response li {
   padding-left: 0.5rem;
 }
+
 .chatbot-response li:not(:last-child) {
   margin-bottom: 0.25rem;
 }
 
 @layer base {
   :root {
-    --background: 35 100% 97%;
-    --foreground: 224 71% 4%;
+    --background: 210 20% 96.5%;
+    --foreground: 222 47% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 224 71% 4%;
+    --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 224 71% 4%;
-    --primary: 24 95% 53%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 16 90% 34%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 210 40% 96.1%;
+    --secondary: 210 18% 92%;
     --secondary-foreground: 222 47% 11%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215 20% 65%;
-    --accent: 180 82% 20%;
+    --muted: 210 18% 92%;
+    --muted-foreground: 215 19% 35%;
+    --accent: 178 78% 22%;
     --accent-foreground: 0 0% 100%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 214 32% 91%;
-    --input: 214 32% 91%;
-    --ring: 24 95% 53%;
-    --chart-1: 24 95% 53%;
-    --chart-2: 180 82% 20%;
-    --chart-3: 22 80% 55%;
-    --chart-4: 43 74% 66%;
-    --chart-5: 27 87% 67%;
-    --radius: 1rem;
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 20% 82%;
+    --input: 214 20% 78%;
+    --ring: 16 90% 34%;
+    --chart-1: 16 90% 34%;
+    --chart-2: 178 78% 22%;
+    --chart-3: 22 80% 48%;
+    --chart-4: 40 82% 44%;
+    --chart-5: 27 84% 52%;
+    --radius: 0.75rem;
   }
+
   .dark {
     --background: 0 0% 5%;
     --foreground: 210 40% 98%;
@@ -88,6 +94,7 @@ body {
   * {
     @apply border-border;
   }
+
   body {
     @apply text-foreground;
     -webkit-font-smoothing: antialiased;

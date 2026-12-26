@@ -10,20 +10,31 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { useToast } from '@/hooks/use-toast';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { AlertTriangle, Loader2, Sparkles } from 'lucide-react';
-import { extractKeywordFromDescriptions } from '@/ai/flows/extract-keyword-flow';
-import { useUser, useFirestore, setDocumentNonBlocking } from '@/lib/local';
-import { doc, Timestamp } from '@/lib/local';
-import type { WithId } from '@/lib/local';
-import type { Transaction } from '@/app/transactions/page';
+import { apiPost } from '@/lib/api-client';
+import { useToast } from '@/hooks/use-toast';
+import {
+  FINSAATHI_CATEGORIES,
+  type FeedbackResponse,
+  type TransactionRow,
+} from '@/lib/supabase/types';
 
 interface CreateRuleDialogProps {
   isOpen: boolean;
   setIsOpen: (isOpen: boolean) => void;
-  transactions: WithId<Transaction>[];
+  transactions: TransactionRow[];
   newCategory: string;
+  onSuccess?: () => void;
 }
 
 export function CreateRuleDialog({
@@ -31,133 +42,124 @@ export function CreateRuleDialog({
   setIsOpen,
   transactions,
   newCategory,
+  onSuccess,
 }: CreateRuleDialogProps) {
-  const { user } = useUser();
   const { toast } = useToast();
-  const firestore = useFirestore();
-  const [isExtracting, setIsExtracting] = useState(false);
+  const [merchantPattern, setMerchantPattern] = useState('');
+  const [category, setCategory] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [keyword, setKeyword] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isOpen && transactions.length > 0 && newCategory) {
-      const getKeyword = async () => {
-        setIsExtracting(true);
-        setError(null);
-        setKeyword(null);
-        try {
-          const descriptions = transactions.map((t) => t.description);
-          const result = await extractKeywordFromDescriptions({ descriptions });
-          setKeyword(result.keyword);
-        } catch (e: any) {
-          setError(e.message || 'Failed to suggest a keyword from the AI.');
-          console.error(e);
-        } finally {
-          setIsExtracting(false);
-        }
-      };
-      getKeyword();
+    if (isOpen) {
+      const firstTxn = transactions[0];
+      setMerchantPattern(
+        firstTxn?.merchant_normalized || firstTxn?.merchant_raw || ''
+      );
+      setCategory(newCategory || firstTxn?.category || '');
+      setError(null);
     }
   }, [isOpen, transactions, newCategory]);
 
-  const handleConfirm = async () => {
-    if (!user || !firestore || !keyword || !newCategory) {
-        toast({ variant: 'destructive', title: 'Error', description: 'Missing required information to create a rule.' });
-        return;
+  const handleConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pattern = merchantPattern.trim().toUpperCase();
+    if (!pattern || !category) {
+      setError('Both merchant pattern and category are required.');
+      return;
     }
+
     setIsSaving(true);
     setError(null);
     try {
-        const simpleHash = (str: string): string => {
-            let hash = 0;
-            for (let i = 0; i < str.length; i++) {
-                const char = str.charCodeAt(i);
-                hash = (hash << 5) - hash + char;
-                hash |= 0; // Convert to 32bit integer
-            }
-            return Math.abs(hash).toString(36);
-        };
-        const ruleId = simpleHash(keyword.toLowerCase());
-        
-        const ruleRef = doc(firestore, `users/${user.uid}/categorizationRules/${ruleId}`);
-        
-        setDocumentNonBlocking(ruleRef, {
-            id: ruleId,
-            userId: user.uid,
-            keyword,
-            category: newCategory,
-            createdAt: Timestamp.now(),
-        }, { merge: false });
+      const res = await apiPost<FeedbackResponse>('/api/v1/ml/feedback', {
+        transaction_id: transactions[0]?.id ?? null,
+        merchant_normalized: pattern,
+        corrected_category: category,
+      });
 
-        toast({
-            title: 'Rule Created!',
-            description: `Future transactions containing "${keyword}" will be categorized as "${newCategory}".`,
-        });
-        handleClose();
-    } catch (e: any) {
-        setError(e.message || 'An unknown error occurred while saving the rule.');
-        console.error("Error creating rule:", e);
+      toast({
+        title: 'Tier-1 Rule Learned',
+        description: `Tier-1 rule learned — future transactions from this merchant will auto-tag (${res.updated_count} row(s) backfilled).`,
+      });
+      setIsOpen(false);
+      onSuccess?.();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to save Tier-1 rule.'
+      );
     } finally {
-        setIsSaving(false);
+      setIsSaving(false);
     }
   };
 
-  const handleClose = () => {
-    setIsOpen(false);
-    // Add a delay to allow the dialog to animate out before resetting state
-    setTimeout(() => {
-      setIsExtracting(false);
-      setIsSaving(false);
-      setError(null);
-      setKeyword(null);
-    }, 300);
-  };
-  
   return (
-    <Dialog open={isOpen} onOpenChange={handleClose}>
+    <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="text-primary" />
-            Create an Automation Rule
+            <Sparkles className="h-5 w-5 text-primary" />
+            Create Tier-1 Merchant Rule
           </DialogTitle>
           <DialogDescription>
-            Let FinSaathi automatically categorize future transactions for you.
+            Matching merchants bypass ML inference immediately with 100%
+            confidence and backfill existing ledger rows.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="py-4 space-y-4">
-          {isExtracting ? (
-            <div className="flex flex-col items-center justify-center h-24 text-muted-foreground">
-              <Loader2 className="size-6 animate-spin mb-3" />
-              <p>AI is analyzing transactions...</p>
-            </div>
-          ) : error ? (
+        <form onSubmit={(e) => void handleConfirm(e)} className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="rule-merchant">Normalized Merchant Pattern</Label>
+            <Input
+              id="rule-merchant"
+              value={merchantPattern}
+              onChange={(e) => setMerchantPattern(e.target.value)}
+              placeholder="e.g., SWIGGY"
+              className="font-mono uppercase"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="rule-category">Target Category</Label>
+            <Select onValueChange={setCategory} value={category}>
+              <SelectTrigger id="rule-category">
+                <SelectValue placeholder="Select category" />
+              </SelectTrigger>
+              <SelectContent>
+                {FINSAATHI_CATEGORIES.map((cat) => (
+                  <SelectItem key={cat} value={cat}>
+                    {cat}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {error && (
             <Alert variant="destructive">
               <AlertTriangle className="size-4" />
               <AlertTitle>Error</AlertTitle>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
-          ) : keyword ? (
-            <div className="text-center space-y-2">
-                <p className="text-muted-foreground">Always categorize transactions containing:</p>
-                <p className="font-bold text-lg p-2 bg-muted rounded-md">"{keyword}"</p>
-                <p className="text-muted-foreground">as:</p>
-                <p className="font-bold text-lg p-2 bg-muted rounded-md">"{newCategory}"</p>
-            </div>
-          ) : null}
-        </div>
+          )}
 
-        <DialogFooter>
-          <Button variant="outline" onClick={handleClose}>
-            Cancel
-          </Button>
-          <Button onClick={handleConfirm} disabled={isExtracting || isSaving || !keyword}>
-            {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Confirm & Create Rule
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={isSaving || !merchantPattern.trim() || !category}
+            >
+              {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Save Tier-1 Rule
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

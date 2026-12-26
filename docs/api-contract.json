@@ -1,0 +1,317 @@
+{
+  "version": "1.0.0",
+  "description": "Frozen FinSaathi FT-05 API contract aligned with playbook Section 8.1 and Prompts 10-18.",
+  "auth": {
+    "default": "Authorization: Bearer <supabase_access_token> (verified locally via PyJWKClient)",
+    "public": ["GET /health"],
+    "webhook": {
+      "POST /api/v1/ingest/sms-webhook": "Header X-Webhook-Secret matching public.profiles.webhook_secret"
+    }
+  },
+  "alignment_notes": [
+    "Playbook p.42 table writes PATCH /api/v1/accounts, while Prompts 11 & 15 specify PATCH /api/v1/accounts/profile. Frontend currently calls PATCH /api/v1/accounts/profile — confirm with Durvesh before Stage 3 merge.",
+    "Prompt 11 also exposes GET/POST /api/v1/rules alongside POST /api/v1/ml/feedback.",
+    "Section 8.1 table lists 16 distinct endpoint paths (referred to as 14 endpoints in playbook headings)."
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "producer": "Durvesh",
+      "consumers": ["Ops", "All"],
+      "auth": "none",
+      "request": null,
+      "response": { "status": "ok", "ml_loaded": true, "version": "1.0.0" }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/accounts",
+      "producer": "Durvesh",
+      "consumers": ["Sarthak", "Ved"],
+      "auth": "bearer_jwt",
+      "request": null,
+      "response": {
+        "accounts": [],
+        "profile": {
+          "liquidity_buffer_target": 15000,
+          "monthly_income_estimate": 85000,
+          "webhook_secret": "string"
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/accounts/profile",
+      "producer": "Durvesh",
+      "consumers": ["Sarthak", "Ved"],
+      "auth": "bearer_jwt",
+      "request": {
+        "liquidity_buffer_target": "number",
+        "monthly_income_estimate": "number | null"
+      },
+      "response": {
+        "liquidity_buffer_target": "number",
+        "monthly_income_estimate": "number | null"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/transactions",
+      "producer": "Durvesh",
+      "consumers": ["Sarthak"],
+      "auth": "bearer_jwt",
+      "query": { "limit": "number?", "category": "string?", "search": "string?" },
+      "response": { "transactions": [] }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/transactions",
+      "producer": "Durvesh",
+      "consumers": ["Sarthak"],
+      "auth": "bearer_jwt",
+      "request": {
+        "amount": "number (>= 0)",
+        "merchant_raw": "string",
+        "txn_type": "DEBIT | CREDIT",
+        "mode": "UPI | NEFT | IMPS | RTGS | ACH | CARD | OTHERS",
+        "txn_timestamp": "ISO-8601 string",
+        "account_id": "string?",
+        "category": "string?"
+      },
+      "response": { "id": "string", "merchant_normalized": "string", "category": "string" }
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/transactions/{txn_id}",
+      "producer": "Durvesh",
+      "consumers": ["Sarthak"],
+      "auth": "bearer_jwt",
+      "request": null,
+      "response": { "deleted": true, "id": "string" }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rules",
+      "producer": "Durvesh",
+      "consumers": ["Sarthak"],
+      "auth": "bearer_jwt",
+      "request": null,
+      "response": { "rules": [] }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rules",
+      "producer": "Durvesh",
+      "consumers": ["Sarthak"],
+      "auth": "bearer_jwt",
+      "request": { "merchant_pattern": "string", "category": "string" },
+      "response": { "id": "string", "merchant_pattern": "string", "category": "string" }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/subscriptions",
+      "producer": "Durvesh",
+      "consumers": ["Sarthak", "Ved"],
+      "auth": "bearer_jwt",
+      "request": null,
+      "response": { "subscriptions": [] }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ml/categorize",
+      "producer": "Pranav",
+      "consumers": ["Durvesh", "Shreejit", "Sarthak"],
+      "auth": "bearer_jwt",
+      "request": {
+        "merchant_raw": "string",
+        "narration": "string",
+        "amount": "number",
+        "txn_type": "DEBIT | CREDIT"
+      },
+      "response": {
+        "merchant_normalized": "string",
+        "category": "string",
+        "confidence": "number (0..1)",
+        "source": "rule | tfidf",
+        "needs_review": "boolean (< 0.72)"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ml/feedback",
+      "producer": "Pranav + Durvesh",
+      "consumers": ["Sarthak"],
+      "auth": "bearer_jwt",
+      "request": {
+        "transaction_id": "string | null",
+        "merchant_normalized": "string",
+        "corrected_category": "string"
+      },
+      "response": { "rule_saved": true, "updated_count": "number" }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ml/recurring",
+      "producer": "Pranav",
+      "consumers": ["Sarthak", "Ved"],
+      "auth": "bearer_jwt",
+      "request": { "lookback_days": 180 },
+      "response": {
+        "items": [
+          {
+            "merchant_normalized": "string",
+            "cadence": "weekly | monthly | yearly",
+            "avg_amount": "number",
+            "amount_cv": "number",
+            "billing_day": "number (1..28)",
+            "next_due_date": "YYYY-MM-DD",
+            "is_emi": "boolean"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ml/forecast",
+      "producer": "Pranav",
+      "consumers": ["Ved"],
+      "auth": "bearer_jwt",
+      "query": { "horizon": 60, "buffer": 15000 },
+      "response": {
+        "horizon_days": 60,
+        "buffer_threshold": 15000,
+        "breach_date_p50": "YYYY-MM-DD | null",
+        "breach_date_p10": "YYYY-MM-DD | null",
+        "day_60_p10": "number",
+        "day_60_p50": "number",
+        "day_60_p90": "number",
+        "series": [{ "date": "YYYY-MM-DD", "p10": 0, "p50": 0, "p90": 0, "band": [0, 0] }]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ml/what-if",
+      "producer": "Pranav",
+      "consumers": ["Ved"],
+      "auth": "bearer_jwt",
+      "request": {
+        "extra_monthly_emi": "number",
+        "one_time_expense": "number",
+        "one_time_day_offset": "number",
+        "monthly_income_delta": "number",
+        "cancelled_subscriptions": ["string"]
+      },
+      "response": {
+        "baseline": {},
+        "simulated": {},
+        "net_day_60_delta": "number",
+        "breach_triggered": "boolean"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ml/drift",
+      "producer": "Pranav",
+      "consumers": ["Ved"],
+      "auth": "bearer_jwt",
+      "request": null,
+      "response": {
+        "alerts": [
+          {
+            "category": "string",
+            "pre_mean_daily": "number",
+            "post_mean_daily": "number",
+            "pct_change": "number",
+            "detected_at": "YYYY-MM-DD"
+          }
+        ],
+        "anomalies": []
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ml/health-score",
+      "producer": "Pranav",
+      "consumers": ["Ved"],
+      "auth": "bearer_jwt",
+      "request": null,
+      "response": {
+        "overall_score": "number (0..100)",
+        "savings_rate_pct": "number",
+        "fixed_ratio_pct": "number",
+        "emergency_runway_months": "number",
+        "dti_pct": "number",
+        "sub_scores": {
+          "savings": "number",
+          "runway": "number",
+          "dti": "number",
+          "fixed": "number"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ingest/rebit-demo",
+      "producer": "Shreejit",
+      "consumers": ["Sarthak", "Ved"],
+      "auth": "bearer_jwt",
+      "request": { "persona": "salaried_in_drift" },
+      "response": {
+        "account_id": "string",
+        "inserted_txns": "number",
+        "recurring_detected": "number",
+        "health_score": "number"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ingest/pdf",
+      "producer": "Shreejit",
+      "consumers": ["Sarthak"],
+      "auth": "bearer_jwt",
+      "request": "multipart/form-data (file)",
+      "response": {
+        "parsed_count": "number",
+        "reconciliation_passed": "boolean",
+        "mismatched_rows": [],
+        "transactions": []
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ingest/gmail-sync",
+      "producer": "Shreejit",
+      "consumers": ["Sarthak"],
+      "auth": "bearer_jwt",
+      "request": { "gmail_access_token": "string", "max_messages": 50 },
+      "response": {
+        "synced_count": "number",
+        "duplicates_skipped": "number",
+        "categories_assigned": {}
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ingest/sms-webhook",
+      "producer": "Shreejit",
+      "consumers": ["Android Forwarder", "Sarthak"],
+      "auth": "x_webhook_secret",
+      "request": { "sender": "string", "body": "string", "received_at": "ISO-8601 string" },
+      "response": {
+        "status": "ingested | duplicate",
+        "transaction_id": "string | null",
+        "category": "string",
+        "scrubbed_narration": "string"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat",
+      "producer": "Ved",
+      "consumers": ["Ved"],
+      "auth": "bearer_jwt",
+      "request": { "message": "string", "history": [] },
+      "response": { "reply": "string", "tools_invoked": ["string"] }
+    }
+  ]
+}

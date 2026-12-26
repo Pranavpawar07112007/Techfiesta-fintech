@@ -1,34 +1,33 @@
-
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Toaster } from '@/components/ui/toaster';
-import { LocalProvider } from '@/lib/local';
 import { ThemeProvider } from '@/components/theme-provider';
 import { PageTransition } from '@/components/page-transition';
 import { AppLayout } from '@/components/app-layout';
-import Script from 'next/script';
 
-
-export const metadata: Metadata = {
-  title: 'FinSaathi - Your Financial Companion',
-  description:
-    'Take control of your finances with FinSaathi. Track expenses, manage budgets, and get personalized AI-powered advice.',
-  viewport: {
-    width: 'device-width',
-    initialScale: 1,
-  },
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
 };
 
+export const metadata: Metadata = {
+  title: 'FinSaathi - Personal Financial Health & Cash-Flow Copilot',
+  description:
+    'Privacy-conscious, local-first financial health scoring, 60-day cash-flow forecasting, What-If simulations, and grounded AI advice for Indian INR/UPI users.',
+};
 
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <meta
+          name="google-site-verification"
+          content="CNdBodxAAPeBe5ExemyFQNf-XYfsFWpd9nxiP67WFj0"
+        />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"
@@ -40,7 +39,10 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="font-body antialiased bg-background" suppressHydrationWarning>
+      <body
+        className="font-body antialiased bg-background"
+        suppressHydrationWarning
+      >
         <div
           className="fixed inset-0 -z-10 overflow-hidden"
           aria-hidden="true"
@@ -57,14 +59,12 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-            <LocalProvider>
-              <AppLayout>
-                <main className="flex-1 overflow-x-hidden">
-                  <PageTransition>{children}</PageTransition>
-                </main>
-              </AppLayout>
-              <Toaster />
-            </LocalProvider>
+          <AppLayout>
+            <main className="flex-1 overflow-x-hidden">
+              <PageTransition>{children}</PageTransition>
+            </main>
+          </AppLayout>
+          <Toaster />
         </ThemeProvider>
       </body>
     </html>

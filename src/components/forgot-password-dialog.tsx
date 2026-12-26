@@ -16,12 +16,11 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Loader2, AlertTriangle, CheckCircle } from 'lucide-react';
-import { resetLocalPassword } from '@/lib/local';
+import { createClient } from '@/lib/supabase/client';
 import { Alert, AlertDescription } from './ui/alert';
 
 const forgotPasswordSchema = z.object({
   email: z.string().email('Please enter a valid email address.'),
-  newPassword: z.string().min(6, 'Password must be at least 6 characters.'),
 });
 
 type ForgotPasswordFormData = z.infer<typeof forgotPasswordSchema>;
@@ -52,15 +51,17 @@ export function ForgotPasswordDialog({
   const onSubmit = async (data: ForgotPasswordFormData) => {
     setFormState({});
     try {
-      await resetLocalPassword(data.email, data.newPassword);
-      setFormState({
-        success: `Password for ${data.email} has been reset. You can now log in with your new password.`,
+      const supabase = createClient();
+      await supabase.auth.resetPasswordForEmail(data.email, {
+        redirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
       });
-    } catch (error: any) {
-      setFormState({
-        error: error.message || 'Could not reset password.',
-      });
+    } catch (error) {
+      console.error('Password reset error:', error);
     }
+    // Always display a generic message to avoid email enumeration.
+    setFormState({
+      success: `If an account exists for ${data.email}, a password reset link has been sent.`,
+    });
   };
 
   const handleOpenChange = (open: boolean) => {
@@ -77,12 +78,16 @@ export function ForgotPasswordDialog({
         <DialogHeader>
           <DialogTitle>Reset Your Password</DialogTitle>
           <DialogDescription>
-            Enter your email address and a new password to reset your local account password.
+            Enter your email address and we&apos;ll send you a link to reset
+            your password.
           </DialogDescription>
         </DialogHeader>
         {formState.success ? (
           <div className="py-4">
-            <Alert variant="default" className='border-green-500/50 text-green-700 dark:text-green-400'>
+            <Alert
+              variant="default"
+              className="border-emerald-500/50 text-emerald-700 dark:text-emerald-400"
+            >
               <CheckCircle className="h-4 w-4" />
               <AlertDescription>{formState.success}</AlertDescription>
             </Alert>
@@ -90,12 +95,12 @@ export function ForgotPasswordDialog({
         ) : (
           <form onSubmit={handleSubmit(onSubmit)} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="email" className="text-right">
+              <Label htmlFor="reset-email" className="text-right">
                 Email
               </Label>
               <div className="col-span-3">
                 <Input
-                  id="email"
+                  id="reset-email"
                   type="email"
                   {...register('email')}
                   className={errors.email ? 'border-destructive' : ''}
@@ -104,26 +109,6 @@ export function ForgotPasswordDialog({
                 {errors.email && (
                   <p className="text-destructive text-sm mt-1">
                     {errors.email.message}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="newPassword" className="text-right">
-                New Password
-              </Label>
-              <div className="col-span-3">
-                <Input
-                  id="newPassword"
-                  type="password"
-                  {...register('newPassword')}
-                  className={errors.newPassword ? 'border-destructive' : ''}
-                  placeholder="••••••••"
-                />
-                {errors.newPassword && (
-                  <p className="text-destructive text-sm mt-1">
-                    {errors.newPassword.message}
                   </p>
                 )}
               </div>
@@ -148,7 +133,7 @@ export function ForgotPasswordDialog({
                 {isSubmitting && (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 )}
-                Reset Password
+                Send Reset Link
               </Button>
             </DialogFooter>
           </form>

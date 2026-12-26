@@ -1,77 +1,51 @@
-
 'use client';
 
 import { useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { TrendingUp, TrendingDown, Wallet, Scale } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { WithId } from '@/lib/local';
-import { getMonth, getYear, parseISO } from 'date-fns';
+import {
+  formatINR,
+  type AccountRow,
+  type TransactionRow,
+} from '@/lib/supabase/types';
 
 interface SummaryCardsProps {
-  transactions: WithId<any>[] | null;
-  accounts: WithId<{ balance: number }>[] | null;
+  transactions: TransactionRow[];
+  accounts: AccountRow[];
   isLoading: boolean;
 }
 
-const formatCurrency = (amount: number) => {
-  return amount.toLocaleString('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-};
-
-export function SummaryCards({ transactions, accounts, isLoading }: SummaryCardsProps) {
-  const { totalIncome, totalExpense } = useMemo(() => {
-    if (!transactions) {
-      return { totalIncome: 0, totalExpense: 0 };
-    }
-    const income = transactions
-      .filter((t) => t.type === 'income')
-      .reduce((acc, t) => acc + t.amount, 0);
-    const expense = transactions
-      .filter((t) => t.type === 'expense')
-      .reduce((acc, t) => acc + t.amount, 0);
-    return {
-      totalIncome: income,
-      totalExpense: expense,
-    };
-  }, [transactions]);
-  
-  const netBalance = useMemo(() => {
-      if(!accounts) return 0;
-      return accounts.reduce((acc, account) => acc + account.balance, 0);
-  }, [accounts]);
+export function SummaryCards({
+  transactions,
+  accounts,
+  isLoading,
+}: SummaryCardsProps) {
+  const netBalance = useMemo(
+    () => accounts.reduce((acc, account) => acc + Number(account.balance || 0), 0),
+    [accounts]
+  );
 
   const { monthlyIncome, monthlyExpense, currentMonthLabel } = useMemo(() => {
-    if (!transactions) {
-      return { monthlyIncome: 0, monthlyExpense: 0, currentMonthLabel: '' };
-    }
-
     const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-    const monthLabel = now.toLocaleString('default', { month: 'short', year: 'numeric' });
-
-
-    const monthlyTransactions = transactions.filter(t => {
-      const transactionDate = parseISO(t.date);
-      return getYear(transactionDate) === currentYear && getMonth(transactionDate) === currentMonth;
+    const yearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const monthLabel = now.toLocaleString('en-IN', {
+      month: 'short',
+      year: 'numeric',
     });
 
-    const income = monthlyTransactions
-      .filter((t) => t.type === 'income')
-      .reduce((acc, t) => acc + t.amount, 0);
-
-    const expense = monthlyTransactions
-      .filter((t) => t.type === 'expense')
-      .reduce((acc, t) => acc + t.amount, 0);
+    const monthly = transactions.filter((t) =>
+      (t.txn_timestamp || '').startsWith(yearMonth)
+    );
+    const income = monthly
+      .filter((t) => t.txn_type === 'CREDIT')
+      .reduce((acc, t) => acc + Math.abs(Number(t.amount || 0)), 0);
+    const expense = monthly
+      .filter((t) => t.txn_type === 'DEBIT')
+      .reduce((acc, t) => acc + Math.abs(Number(t.amount || 0)), 0);
 
     return { monthlyIncome: income, monthlyExpense: expense, currentMonthLabel: monthLabel };
   }, [transactions]);
-
 
   if (isLoading) {
     return (
@@ -91,57 +65,69 @@ export function SummaryCards({ transactions, accounts, isLoading }: SummaryCards
       </div>
     );
   }
-  
-  const monthlyNetFlow = monthlyIncome + monthlyExpense; // expense is negative
+
+  const monthlyNetFlow = monthlyIncome - monthlyExpense;
 
   return (
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Monthly Income</CardTitle>
-            <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-            <div className="text-2xl font-bold">{formatCurrency(monthlyIncome)}</div>
-            <p className="text-xs text-muted-foreground">For {currentMonthLabel}</p>
-            </CardContent>
-        </Card>
-        <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Monthly Expense</CardTitle>
-            <TrendingDown className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-            <div className="text-2xl font-bold text-destructive">
-                {formatCurrency(Math.abs(monthlyExpense))}
-            </div>
-            <p className="text-xs text-muted-foreground">For {currentMonthLabel}</p>
-            </CardContent>
-        </Card>
-        <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Monthly Net Flow</CardTitle>
-            <Scale className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-            <div className={`text-2xl font-bold ${monthlyNetFlow < 0 ? 'text-destructive' : 'text-green-600'}`}>
-                {formatCurrency(monthlyNetFlow)}
-            </div>
-            <p className="text-xs text-muted-foreground">Income - Expenses this month</p>
-            </CardContent>
-        </Card>
-        <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Net Balance</CardTitle>
-            <Wallet className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-            <div className={`text-2xl font-bold ${netBalance < 0 ? 'text-destructive' : ''}`}>
-                {formatCurrency(netBalance)}
-            </div>
-            <p className="text-xs text-muted-foreground">Across all linked accounts</p>
-            </CardContent>
-        </Card>
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+          <CardTitle className="text-sm font-medium">Monthly Income</CardTitle>
+          <TrendingUp className="h-4 w-4 text-muted-foreground" />
+        </CardHeader>
+        <CardContent>
+          <div className="text-2xl font-bold">{formatINR(monthlyIncome)}</div>
+          <p className="text-xs text-muted-foreground">For {currentMonthLabel}</p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+          <CardTitle className="text-sm font-medium">Monthly Expense</CardTitle>
+          <TrendingDown className="h-4 w-4 text-muted-foreground" />
+        </CardHeader>
+        <CardContent>
+          <div className="text-2xl font-bold text-destructive">
+            {formatINR(monthlyExpense)}
+          </div>
+          <p className="text-xs text-muted-foreground">For {currentMonthLabel}</p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+          <CardTitle className="text-sm font-medium">Monthly Net Flow</CardTitle>
+          <Scale className="h-4 w-4 text-muted-foreground" />
+        </CardHeader>
+        <CardContent>
+          <div
+            className={`text-2xl font-bold ${
+              monthlyNetFlow < 0 ? 'text-destructive' : 'text-emerald-600'
+            }`}
+          >
+            {formatINR(monthlyNetFlow)}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Income &minus; Expenses this month
+          </p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+          <CardTitle className="text-sm font-medium">Total Net Balance</CardTitle>
+          <Wallet className="h-4 w-4 text-muted-foreground" />
+        </CardHeader>
+        <CardContent>
+          <div
+            className={`text-2xl font-bold ${
+              netBalance < 0 ? 'text-destructive' : ''
+            }`}
+          >
+            {formatINR(netBalance)}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Across all linked accounts
+          </p>
+        </CardContent>
+      </Card>
     </div>
   );
 }
