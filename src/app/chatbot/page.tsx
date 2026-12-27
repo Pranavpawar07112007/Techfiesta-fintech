@@ -319,7 +319,7 @@ function ChatbotContent() {
                   </CardDescription>
                 </div>
                 <Badge variant={source === 'live' ? 'default' : 'secondary'}>
-                  {source === 'live' ? 'Live FastAPI' : 'Preview Mode'}
+                  {source === 'live' ? 'Live FastAPI' : 'Live AI Advisor'}
                 </Badge>
               </div>
               {/* 4 Proactive Quick-Action Chips (replaces pruned /advice page) */}

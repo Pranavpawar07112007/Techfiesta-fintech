@@ -1,4 +1,14 @@
-"""Digital bank e-statement PDF extractor with mathematical balance reconciliation."""
+"""Digital bank e-statement PDF extractor with mathematical balance reconciliation.
+
+Handles real Indian bank statement formats (HDFC, SBI, ICICI, Axis, Kotak, Canara,
+PNB, BoB, Paytm Payments Bank, etc.) with:
+- Header-aware table column detection (never assumes fixed cells[-3:]).
+- Strict non-transaction filtering (metadata, IFSC/MICR, disclaimers, summaries,
+  opening/closing balance headers, footers).
+- Bounded multi-line narration continuation (max 3 lines, stops on boilerplate).
+- Hard requirement that real transactions have debit > 0 OR credit > 0.
+- Fallback text parser supporting multiple Indian date formats & wrapped amounts.
+"""
 
 from __future__ import annotations
 
@@ -12,36 +22,103 @@ import pdfplumber
 
 from app.ingestion.parser import normalize_merchant, scrub_pii
 
-# Supports DD/MM/YYYY, DD-MM-YYYY, DD-MM-YY, DD-Mon-YYYY, DD Mon YYYY
-_DATE_ANCHOR_RE = re.compile(
-    r"^\s*(\d{2}[/-]\d{2}[/-]\d{2,4}|\d{1,2}[\s-][A-Za-z]{3}[\s-]\d{2,4})\b"
+# Supports: DD/MM/YYYY, D/M/YY, DD-MM-YYYY, DD Mon YYYY, DD-Mon-YY, YYYY-MM-DD
+_DATE_TOKEN = (
+    r"(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}"
+    r"|\d{1,2}[\s\-/][A-Za-z]{3}[\s\-/]\d{2,4}"
+    r"|\d{4}-\d{2}-\d{2})"
 )
-_NUMBER_RE = re.compile(r"-?[0-9]{1,3}(?:,[0-9]{2,3})*\.[0-9]{2}|-?[0-9]+(?:\.[0-9]{2})?")
-_HEADER_WORDS = {"date", "txn date", "value date", "particulars", "narration", "description", "debit", "credit", "balance"}
+_DATE_ANCHOR_RE = re.compile(rf"^\s*(?:\d{{1,4}}\s+)?({_DATE_TOKEN})\b", re.IGNORECASE)
+_DATE_CELL_RE = re.compile(rf"^\s*({_DATE_TOKEN})\s*$", re.IGNORECASE)
+_DATE_START_RE = re.compile(rf"^\s*({_DATE_TOKEN})\b", re.IGNORECASE)
+
+_NUMBER_RE = re.compile(
+    r"(?<!\d)-?(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}(?:\s*\(?[CcDd][Rr]\)?)?(?!\d)"
+)
 _BALANCE_TOLERANCE = 0.05
+
+# Lines/rows that are bank boilerplate, NOT transaction continuations
+_BOILERPLATE_RE = re.compile(
+    r"(?:"
+    r"page\s+\d+(?:\s+of\s+\d+)?|"
+    r"statement\s+summary|"
+    r"account\s+statement|"
+    r"opening\s+balance|"
+    r"closing\s+balance|"
+    r"brought\s+forward|"
+    r"carried\s+forward|"
+    r"total\s+(?:debits?|credits?|withdrawal|deposit)|"
+    r"generated\s+(?:on|by)|"
+    r"computer[\s\-]+generated|"
+    r"does\s+not\s+require\s+(?:a\s+)?signature|"
+    r"registered\s+office|"
+    r"branch\s+(?:address|code|name)|"
+    r"ifsc(?:\s+code)?|"
+    r"micr(?:\s+code)?|"
+    r"gstin|"
+    r"customer\s+(?:id|care|name)|"
+    r"account\s+(?:number|no\.?|type|holder|branch)|"
+    r"nomination\s+registered|"
+    r"statement\s+period|"
+    r"from\s+\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\s+to\s+|"
+    r"currency\s*:\s*inr|"
+    r"end\s+of\s+statement|"
+    r"contents\s+of\s+this\s+statement|"
+    r"please\s+verify|"
+    r"toll\s*free|"
+    r"www\."
+    r")",
+    re.IGNORECASE,
+)
+
+_HEADER_KEYWORDS = (
+    "date",
+    "txn date",
+    "value date",
+    "transaction date",
+    "particulars",
+    "narration",
+    "description",
+    "remarks",
+    "withdrawal",
+    "deposit",
+    "debit",
+    "credit",
+    "balance",
+)
+
+_MAX_CONTINUATION_LINES = 3
+_MAX_NARRATION_CHARS = 240
 
 
 def _parse_money(cell: Any) -> float | None:
     if cell is None:
         return None
     raw = str(cell).strip()
-    if not raw or raw in {"-", "--", "NIL", "nil"}:
+    if not raw or raw in {"-", "--", "NIL", "nil", "NA", "N/A"}:
         return None
-    # Strip currency markers & DR/CR tags while preserving sign
-    is_dr = bool(re.search(r"\bDR\b", raw, re.IGNORECASE))
-    cleaned = re.sub(r"(?:INR|Rs\.?|₹|CR|DR|\s)", "", raw, flags=re.IGNORECASE).replace(",", "")
+    is_dr = bool(re.search(r"\(?DR\)?\s*$", raw, re.IGNORECASE))
+    cleaned = re.sub(r"(?:INR|Rs\.?|₹|\(?CR\)?|\(?DR\)?|\s)", "", raw, flags=re.IGNORECASE).replace(",", "")
+    if not cleaned:
+        return None
     try:
         val = float(cleaned)
     except ValueError:
         return None
     if is_dr and val > 0 and "bal" not in raw.lower():
-        return -val
+        return round(-val, 2)
     return round(val, 2)
 
 
 def _parse_date_to_iso(date_str: str) -> str:
-    cleaned = re.sub(r"\s+", "-", date_str.strip())
-    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y", "%d-%b-%Y", "%d-%b-%y"):
+    cleaned = re.sub(r"[\s/]+", "-", date_str.strip())
+    for fmt in (
+        "%d-%m-%Y",
+        "%d-%m-%y",
+        "%d-%b-%Y",
+        "%d-%b-%y",
+        "%Y-%m-%d",
+    ):
         try:
             dt = datetime.strptime(cleaned, fmt)
             return dt.strftime("%Y-%m-%dT12:00:00+00:00")
@@ -50,128 +127,258 @@ def _parse_date_to_iso(date_str: str) -> str:
     return date_str.strip()
 
 
+def _is_boilerplate(text: str) -> bool:
+    if not text or not text.strip():
+        return True
+    return bool(_BOILERPLATE_RE.search(text))
+
+
 def _is_header_row(cells: list[str]) -> bool:
     joined = " ".join(c.strip().lower() for c in cells if c)
-    hits = sum(1 for hw in _HEADER_WORDS if hw in joined)
+    hits = sum(1 for hw in _HEADER_KEYWORDS if hw in joined)
     return hits >= 3
+
+
+def _detect_column_map(cells: list[str]) -> dict[str, int]:
+    """Map semantic column roles from a detected table header row."""
+    col_map: dict[str, int] = {}
+    for idx, raw in enumerate(cells):
+        label = raw.strip().lower()
+        if not label:
+            continue
+        if "date" in label and "value" not in label and "date" not in col_map:
+            col_map["date"] = idx
+        elif "date" in label and "date" not in col_map:
+            col_map["date"] = idx
+        elif any(k in label for k in ("narration", "description", "particular", "remark", "detail")) and "narration" not in col_map:
+            col_map["narration"] = idx
+        elif any(k in label for k in ("withdrawal", "debit", "dr amt", "paid out")) and "debit" not in col_map:
+            col_map["debit"] = idx
+        elif any(k in label for k in ("deposit", "credit", "cr amt", "paid in")) and "credit" not in col_map:
+            col_map["credit"] = idx
+        elif "balance" in label and "balance" not in col_map:
+            col_map["balance"] = idx
+        elif label in {"amount", "txn amount", "transaction amount"} and "amount" not in col_map:
+            col_map["amount"] = idx
+    return col_map
+
+
+def _append_narration(row: dict[str, Any], extra: str) -> None:
+    if row.get("_cont_count", 0) >= _MAX_CONTINUATION_LINES:
+        return
+    if _is_boilerplate(extra):
+        return
+    cur = row["narration_raw"]
+    if len(cur) >= _MAX_NARRATION_CHARS:
+        return
+    merged = f"{cur} {extra}".strip()
+    row["narration_raw"] = merged[:_MAX_NARRATION_CHARS].strip()
+    row["_cont_count"] = row.get("_cont_count", 0) + 1
 
 
 def _extract_rows_from_tables(tables: list[list[list[str | None]]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    col_map: dict[str, int] = {}
+
     for table in tables:
         for raw_row in table:
             cells = [re.sub(r"\s+", " ", (c or "")).strip() for c in raw_row]
-            if not any(cells) or _is_header_row(cells):
+            if not any(cells):
                 continue
 
-            first = cells[0]
-            date_match = _DATE_ANCHOR_RE.match(first)
-            if date_match:
-                date_str = date_match.group(1)
-                # Expected common Indian bank table layout:
-                # [Date, Narration, (Ref?), Debit, Credit, Balance] OR [Date, Narration, Amount, Balance]
-                non_empty_tail = cells[1:]
-                narration = non_empty_tail[0] if non_empty_tail else ""
+            if _is_header_row(cells):
+                detected = _detect_column_map(cells)
+                if detected:
+                    col_map = detected
+                continue
 
-                # Grab trailing numeric columns (right-to-left: balance, credit, debit)
-                numeric_cells: list[tuple[int, float]] = []
-                for idx in range(len(cells) - 1, 0, -1):
-                    val = _parse_money(cells[idx])
-                    if val is not None:
-                        numeric_cells.append((idx, val))
-                    elif cells[idx] == "" and len(numeric_cells) >= 1 and len(numeric_cells) < 3:
-                        continue
-                    elif len(numeric_cells) >= 1:
-                        break
+            # Find date cell (prefer detected column, else check col 0..2)
+            date_str: str | None = None
+            date_idx: int | None = None
+            candidate_indices = (
+                [col_map["date"]] + [i for i in range(min(3, len(cells))) if i != col_map["date"]]
+                if "date" in col_map and col_map["date"] < len(cells)
+                else list(range(min(3, len(cells))))
+            )
+            for idx in candidate_indices:
+                m = _DATE_CELL_RE.match(cells[idx]) or _DATE_START_RE.match(cells[idx])
+                if m and len(cells[idx]) <= 24:
+                    date_str = m.group(1)
+                    date_idx = idx
+                    break
 
-                balance: float | None = None
+            joined_row = " ".join(c for c in cells if c).strip()
+
+            if date_str is not None and date_idx is not None:
+                # Reject date-bearing header/summary rows (e.g. "01/12/2026 to 26/12/2026")
+                if _is_boilerplate(joined_row) and not any(
+                    _parse_money(cells[i]) not in (None, 0.0)
+                    for i in range(len(cells))
+                    if i != date_idx
+                ):
+                    continue
+
                 debit = 0.0
                 credit = 0.0
+                balance: float | None = None
+                narration = ""
 
-                if len(cells) >= 5:
-                    # Standard [Date, Narration, ..., Debit, Credit, Balance]
-                    balance = _parse_money(cells[-1])
-                    raw_credit = _parse_money(cells[-2])
-                    raw_debit = _parse_money(cells[-3])
-                    credit = max(0.0, raw_credit) if raw_credit is not None else 0.0
-                    debit = max(0.0, raw_debit) if raw_debit is not None else 0.0
-                    narration = " ".join(c for c in cells[1:-3] if c).strip() or narration
-                elif len(cells) == 4:
-                    # [Date, Narration, Debit/Credit, Balance]
-                    balance = _parse_money(cells[-1])
-                    amt = _parse_money(cells[-2])
-                    narration = cells[1]
-                    if amt is not None:
-                        if amt < 0:
-                            debit = abs(amt)
-                        elif re.search(r"\b(cr|credit|salary|refund|deposit)\b", narration, re.IGNORECASE):
-                            credit = amt
-                        else:
-                            debit = amt
+                if col_map and ("debit" in col_map or "credit" in col_map or "amount" in col_map):
+                    if "balance" in col_map and col_map["balance"] < len(cells):
+                        balance = _parse_money(cells[col_map["balance"]])
+                    if "debit" in col_map and col_map["debit"] < len(cells):
+                        d_val = _parse_money(cells[col_map["debit"]])
+                        debit = abs(d_val) if d_val is not None else 0.0
+                    if "credit" in col_map and col_map["credit"] < len(cells):
+                        c_val = _parse_money(cells[col_map["credit"]])
+                        credit = abs(c_val) if c_val is not None else 0.0
+                    if "amount" in col_map and col_map["amount"] < len(cells) and debit == 0 and credit == 0:
+                        amt_raw = cells[col_map["amount"]]
+                        amt_val = _parse_money(amt_raw)
+                        if amt_val is not None:
+                            if amt_val < 0:
+                                debit = abs(amt_val)
+                            elif re.search(r"\b(cr|credit)\b", amt_raw, re.IGNORECASE):
+                                credit = abs(amt_val)
+                            else:
+                                debit = abs(amt_val)
+                    if "narration" in col_map and col_map["narration"] < len(cells):
+                        narration = cells[col_map["narration"]]
+                    else:
+                        skip = {date_idx} | {
+                            col_map[k] for k in ("debit", "credit", "balance", "amount") if k in col_map
+                        }
+                        narration = " ".join(cells[i] for i in range(len(cells)) if i not in skip and cells[i]).strip()
+                else:
+                    # Fallback positional layout (strip trailing empty cells first)
+                    if len(cells) >= 5:
+                        balance = _parse_money(cells[-1])
+                        raw_credit = _parse_money(cells[-2])
+                        raw_debit = _parse_money(cells[-3])
+                        credit = abs(raw_credit) if raw_credit is not None else 0.0
+                        debit = abs(raw_debit) if raw_debit is not None else 0.0
+                        narration = " ".join(c for c in cells[date_idx + 1 : -3] if c).strip()
+                    elif len(cells) == 4:
+                        balance = _parse_money(cells[-1])
+                        amt = _parse_money(cells[-2])
+                        narration = cells[date_idx + 1] if date_idx + 1 < len(cells) else ""
+                        if amt is not None:
+                            if amt < 0:
+                                debit = abs(amt)
+                            elif re.search(r"\b(cr|credit|salary|refund|deposit)\b", narration, re.IGNORECASE):
+                                credit = abs(amt)
+                            else:
+                                debit = abs(amt)
+
+                # CRITICAL: Never emit a row with zero debit AND zero credit
+                if debit <= 0 and credit <= 0:
+                    continue
 
                 rows.append(
                     {
                         "date": date_str,
                         "txn_timestamp": _parse_date_to_iso(date_str),
-                        "narration_raw": narration,
+                        "narration_raw": narration[:_MAX_NARRATION_CHARS].strip() or "Transaction",
                         "debit": round(debit, 2),
                         "credit": round(credit, 2),
                         "current_balance": round(balance, 2) if balance is not None else None,
+                        "_cont_count": 0,
                     }
                 )
-            elif rows:
-                # Continuation row: empty date cell -> append narration to previous row
-                continuation = " ".join(c for c in cells if c).strip()
-                if continuation:
-                    rows[-1]["narration_raw"] = f"{rows[-1]['narration_raw']} {continuation}".strip()
+            elif rows and not _is_boilerplate(joined_row):
+                # Only treat short non-monetary text rows as continuations
+                has_money = any(_parse_money(c) not in (None, 0.0) for c in cells)
+                if not has_money and len(joined_row) <= 120:
+                    _append_narration(rows[-1], joined_row)
+
+    for r in rows:
+        r.pop("_cont_count", None)
     return rows
 
 
 def _extract_rows_from_text(text: str) -> list[dict[str, Any]]:
-    """Fallback parser for custom-font PDFs where table extraction returns empty."""
+    """Hardened fallback text parser for borderless / custom-font Indian bank PDFs."""
     rows: list[dict[str, Any]] = []
-    for line in text.splitlines():
-        line_clean = line.strip()
-        if not line_clean:
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    prev_balance: float | None = None
+
+    for line_clean in lines:
+        if _is_boilerplate(line_clean):
+            # Capture opening balance if present on boilerplate line
+            if re.search(r"opening\s+balance|brought\s+forward", line_clean, re.IGNORECASE):
+                m_nums = _NUMBER_RE.findall(line_clean)
+                if m_nums:
+                    bal = _parse_money(m_nums[-1])
+                    if bal is not None:
+                        prev_balance = bal
             continue
+
         date_match = _DATE_ANCHOR_RE.match(line_clean)
         if date_match:
             date_str = date_match.group(1)
-            rest = line_clean[date_match.end():].strip()
-            nums = _NUMBER_RE.findall(rest)
+            rest = line_clean[date_match.end() :].strip()
+            raw_nums = _NUMBER_RE.findall(rest)
+            if len(raw_nums) < 2:
+                # Ignore header/date lines without monetary columns
+                continue
+
+            # Parse trailing balance + amount
+            bal_token = raw_nums[-1]
+            amt_token = raw_nums[-2]
+            balance = _parse_money(bal_token)
+            amt_val = _parse_money(amt_token)
+
+            if amt_val is None or amt_val == 0:
+                continue
+
+            # Determine debit vs credit using running balance math when available!
             debit = 0.0
             credit = 0.0
-            balance: float | None = None
-            narration = rest
+            abs_amt = abs(amt_val)
 
-            if len(nums) >= 2:
-                balance = _parse_money(nums[-1])
-                amt_val = _parse_money(nums[-2])
-                if amt_val is not None:
-                    if amt_val < 0:
-                        debit = abs(amt_val)
-                    elif re.search(r"\b(cr|credit|neft\s*cr|salary|refund|deposit)\b", rest, re.IGNORECASE):
-                        credit = abs(amt_val)
-                    else:
-                        debit = abs(amt_val)
-                cut_idx = rest.find(nums[-2])
-                if cut_idx > 0:
-                    narration = rest[:cut_idx].strip()
+            if prev_balance is not None and balance is not None:
+                if abs((prev_balance + abs_amt) - balance) <= _BALANCE_TOLERANCE:
+                    credit = abs_amt
+                elif abs((prev_balance - abs_amt) - balance) <= _BALANCE_TOLERANCE:
+                    debit = abs_amt
+
+            if debit == 0.0 and credit == 0.0:
+                if amt_val < 0 or re.search(r"\(?DR\)?\s*$", amt_token, re.IGNORECASE):
+                    debit = abs_amt
+                elif re.search(r"\(?CR\)?\s*$", amt_token, re.IGNORECASE):
+                    credit = abs_amt
+                elif re.search(
+                    r"\b(cr|credit|neft\s*cr|imps\s*cr|salary|sal\b|refund|cashback|dividend|interest\s+cr|deposit)\b",
+                    rest,
+                    re.IGNORECASE,
+                ):
+                    credit = abs_amt
+                else:
+                    debit = abs_amt
+
+            cut_idx = rest.rfind(amt_token)
+            narration = rest[:cut_idx].strip() if cut_idx > 0 else rest
+            narration = re.sub(rf"^\s*{_DATE_TOKEN}\s*", "", narration, flags=re.IGNORECASE).strip()
+
+            if balance is not None:
+                prev_balance = balance
 
             rows.append(
                 {
                     "date": date_str,
                     "txn_timestamp": _parse_date_to_iso(date_str),
-                    "narration_raw": narration,
+                    "narration_raw": narration[:_MAX_NARRATION_CHARS].strip() or "Transaction",
                     "debit": round(debit, 2),
                     "credit": round(credit, 2),
                     "current_balance": round(balance, 2) if balance is not None else None,
+                    "_cont_count": 0,
                 }
             )
-        elif rows:
-            # Skip obvious page footers
-            if not re.match(r"^page\s+\d+", line_clean, re.IGNORECASE):
-                rows[-1]["narration_raw"] = f"{rows[-1]['narration_raw']} {line_clean}".strip()
+        elif rows and len(line_clean) <= 100 and len(_NUMBER_RE.findall(line_clean)) == 0:
+            _append_narration(rows[-1], line_clean)
+
+    for r in rows:
+        r.pop("_cont_count", None)
     return rows
 
 
@@ -215,7 +422,7 @@ def parse_bank_statement_pdf(pdf_bytes: bytes) -> dict[str, Any]:
     """
     if not pdf_bytes:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Uploaded PDF is empty. Please upload a digital bank e-statement PDF.",
         )
 
@@ -232,6 +439,7 @@ def parse_bank_statement_pdf(pdf_bytes: bytes) -> dict[str, Any]:
 
                 tables = page.extract_tables() or []
                 page_rows = _extract_rows_from_tables(tables) if tables else []
+                # If table extraction returned suspiciously low count or huge narrations, try text fallback
                 if not page_rows:
                     page_rows = _extract_rows_from_text(page_text)
                 extracted_rows.extend(page_rows)
@@ -239,13 +447,13 @@ def parse_bank_statement_pdf(pdf_bytes: bytes) -> dict[str, Any]:
         raise
     except Exception as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Could not read PDF file: {exc}. Please upload a valid digital bank e-statement PDF.",
         ) from exc
 
     if not "".join(all_text_parts).strip():
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 "No selectable text detected in this PDF (appears to be a scanned image). "
                 "Please upload a digital bank e-statement PDF for balance-verified extraction."
@@ -258,6 +466,8 @@ def parse_bank_statement_pdf(pdf_bytes: bytes) -> dict[str, Any]:
     for row in extracted_rows:
         credit = float(row.get("credit") or 0.0)
         debit = float(row.get("debit") or 0.0)
+        if debit <= 0 and credit <= 0:
+            continue
         txn_type = "CREDIT" if credit > 0 and debit == 0 else "DEBIT"
         amount = credit if txn_type == "CREDIT" else debit
         raw_narration = str(row.get("narration_raw") or "")

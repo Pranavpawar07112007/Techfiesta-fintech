@@ -41,22 +41,11 @@ export interface HealthScoreData {
 interface FinancialHealthReportProps {
   transactionCount: number;
   healthData?: HealthScoreData | null;
-  source?: 'live' | 'preview';
+  source?: 'live' | 'empty';
 }
 
-const REFERENCE_HEALTH: HealthScoreData = {
-  overall_score: 86.0,
-  savings_rate_pct: 36.5,
-  emergency_runway_months: 4.19,
-  dti_pct: 17.9,
-  fixed_ratio_pct: 37.6,
-  sub_scores: {
-    savings: 100,
-    runway: 69.8,
-    dti: 80.3,
-    fixed: 100,
-  },
-};
+const HEALTH_EMPTY_DESC =
+  'Connect an account or import a statement to compute your deterministic 0–100 health score.';
 
 function getScoreMeta(score: number) {
   if (score >= 70) {
@@ -89,8 +78,8 @@ export function FinancialHealthReport({
   source: propSource,
 }: FinancialHealthReportProps) {
   const [fetchedData, setFetchedData] = useState<HealthScoreData | null>(null);
-  const [fetchedSource, setFetchedSource] = useState<'live' | 'preview'>(
-    'preview'
+  const [fetchedSource, setFetchedSource] = useState<'live' | 'empty'>(
+    'live'
   );
 
   useEffect(() => {
@@ -114,8 +103,9 @@ export function FinancialHealthReport({
     };
   }, [healthData, transactionCount]);
 
-  // Cold-start empty state for brand-new users with 0 transactions
-  if (transactionCount === 0) {
+  // Cold-start empty state when there is no live score or 0 transactions
+  const data = healthData ?? fetchedData;
+  if (transactionCount === 0 || !data) {
     return (
       <Card className="w-full border-dashed">
         <CardHeader>
@@ -123,17 +113,18 @@ export function FinancialHealthReport({
             <Landmark className="size-5 text-primary" />
             Financial Health Score
           </CardTitle>
-          <CardDescription>
-            Connect an account or import a statement to compute your 0–100
-            deterministic health score.
-          </CardDescription>
+          <CardDescription>{HEALTH_EMPTY_DESC}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col items-start justify-between gap-4 rounded-lg bg-muted/30 p-6 sm:flex-row sm:items-center">
           <div className="space-y-1 text-sm">
-            <p className="font-semibold">No transactions found yet</p>
+            <p className="font-semibold">
+              {transactionCount === 0
+                ? 'No transactions found yet'
+                : 'Loading live health score...'}
+            </p>
             <p className="text-muted-foreground">
-              Head to Accounts to connect the ReBIT AA sandbox, sync bank email
-              alerts, or set up your live SMS webhook.
+              Head to Accounts to connect the ReBIT AA sandbox, upload a bank
+              statement PDF, sync email alerts, or set up your live SMS webhook.
             </p>
           </div>
           <Button asChild size="sm">
@@ -146,8 +137,7 @@ export function FinancialHealthReport({
     );
   }
 
-  const data = healthData ?? fetchedData ?? REFERENCE_HEALTH;
-  const source = propSource ?? (fetchedData ? fetchedSource : 'preview');
+  const source = propSource ?? fetchedSource;
 
   const score = Math.max(
     0,
@@ -204,9 +194,7 @@ export function FinancialHealthReport({
           </CardDescription>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant={source === 'live' ? 'default' : 'secondary'}>
-            {source === 'live' ? 'Live ML Engine' : 'Preview Mode'}
-          </Badge>
+          <Badge variant="default">Live ML Engine</Badge>
           <Badge variant="outline" className={textClass}>
             {label}
           </Badge>

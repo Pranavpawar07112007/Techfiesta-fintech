@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { apiGet } from '@/lib/api-client';
+import { useFinanceSync } from '@/hooks/use-finance-sync';
 import {
   getAnalyticsData,
   type AnalyticsData,
@@ -72,115 +73,23 @@ interface AnomalyItem {
   date?: string;
 }
 
-const PREVIEW_DRIFT_ALERTS: DriftAlert[] = [
-  {
-    category: 'Food & Dining',
-    pre_mean_daily: 241.85,
-    post_mean_daily: 415.34,
-    pct_change: 71.7,
-    detected_at: 'Day 120',
-  },
-];
-
-const PREVIEW_TRANSACTIONS: AnalyticsTransaction[] = [
-  {
-    id: 'tx-1',
-    merchant_normalized: 'SALARY CREDIT',
-    amount: 85000,
-    txn_type: 'CREDIT',
-    category: 'Salary',
-    date: '2026-12-01',
-  },
-  {
-    id: 'tx-2',
-    merchant_normalized: 'RENT NOBROKER',
-    amount: 22000,
-    txn_type: 'DEBIT',
-    category: 'Housing',
-    date: '2026-12-02',
-  },
-  {
-    id: 'tx-3',
-    merchant_normalized: 'HDFC HOME LOAN EMI',
-    amount: 15200,
-    txn_type: 'DEBIT',
-    category: 'EMI / Loans',
-    date: '2026-12-05',
-  },
-  {
-    id: 'tx-4',
-    merchant_normalized: 'SWIGGY',
-    amount: 415,
-    txn_type: 'DEBIT',
-    category: 'Food & Dining',
-    date: '2026-12-10',
-  },
-  {
-    id: 'tx-5',
-    merchant_normalized: 'BESCOM ELECTRICITY',
-    amount: 2180,
-    txn_type: 'DEBIT',
-    category: 'Utilities',
-    date: '2026-12-12',
-  },
-];
-
-function buildPreviewForecast(): ForecastPoint[] {
-  const start = new Date();
-  let balP50 = 149148;
-  let balP10 = 149148;
-  let balP90 = 149148;
-  const points: ForecastPoint[] = [];
-
-  for (let d = 1; d <= 60; d++) {
-    const dt = new Date(start);
-    dt.setDate(start.getDate() + d);
-    const day = dt.getDate();
-    const inflow = day === 1 ? 85000 : 0;
-    const schedOut =
-      (day === 2 ? 22000 : 0) +
-      (day === 5 ? 15200 : 0) +
-      (day === 10 ? 10000 : 0) +
-      (day === 14 ? 999 : 0);
-    const v50 = dt.getDay() === 0 || dt.getDay() === 6 ? 1450 : 980;
-    const scale = Math.sqrt(1 + 0.015 * d);
-
-    balP50 += inflow - schedOut - v50;
-    balP10 += inflow - schedOut - (v50 + 380 * scale);
-    balP90 += inflow - schedOut - Math.max(0, v50 - 320 * scale);
-
-    points.push({
-      date: dt.toISOString().slice(0, 10),
-      p10: Math.round(balP10),
-      p50: Math.round(balP50),
-      p90: Math.round(balP90),
-      band: [Math.round(balP10), Math.round(balP90)],
-    });
-  }
-  return points;
-}
-
 export default function AnalyticsPage() {
-  const [transactions, setTransactions] =
-    useState<AnalyticsTransaction[]>(PREVIEW_TRANSACTIONS);
+  const [transactions, setTransactions] = useState<AnalyticsTransaction[]>([]);
   const [analyticsData, setAnalyticsData] = useState<AnalyticsData | null>(
     null
   );
-  const [forecastSeries, setForecastSeries] = useState<ForecastPoint[]>(() =>
-    buildPreviewForecast()
-  );
+  const [forecastSeries, setForecastSeries] = useState<ForecastPoint[]>([]);
   const [bufferThreshold, setBufferThreshold] = useState(15000);
-  const [driftAlerts, setDriftAlerts] =
-    useState<DriftAlert[]>(PREVIEW_DRIFT_ALERTS);
+  const [driftAlerts, setDriftAlerts] = useState<DriftAlert[]>([]);
   const [anomalies, setAnomalies] = useState<AnomalyItem[]>([]);
-  const [mlSource, setMlSource] = useState<'live' | 'preview'>('preview');
+  const [isLoading, setIsLoading] = useState(true);
+  const [mlSource, setMlSource] = useState<'live' | 'empty'>('live');
 
   const [filterYear, setFilterYear] = useState<string>('all');
   const [filterMonth, setFilterMonth] = useState<string>('all');
 
-  useEffect(() => {
-    let active = true;
-    async function loadMlAnalytics() {
+  const loadMlAnalytics = useCallback(async () => {
+    try {
       const [fcRes, driftRes, txRes] = await Promise.allSettled([
         apiGet<{ series?: ForecastPoint[]; buffer_threshold?: number }>(
           '/api/v1/ml/forecast?horizon=60&buffer=15000'
@@ -192,38 +101,38 @@ export default function AnalyticsPage() {
           '/api/v1/transactions?limit=500'
         ),
       ]);
-      if (!active) return;
 
       if (fcRes.status === 'fulfilled') {
         const fcJson = fcRes.value;
-        if (Array.isArray(fcJson.series) && fcJson.series.length > 0) {
-          setForecastSeries(fcJson.series);
-          if (typeof fcJson.buffer_threshold === 'number') {
-            setBufferThreshold(fcJson.buffer_threshold);
-          }
-          setMlSource('live');
+        setForecastSeries(Array.isArray(fcJson.series) ? fcJson.series : []);
+        if (typeof fcJson.buffer_threshold === 'number') {
+          setBufferThreshold(fcJson.buffer_threshold);
         }
+        setMlSource('live');
       }
       if (driftRes.status === 'fulfilled') {
         const driftJson = driftRes.value;
-        if (Array.isArray(driftJson.alerts)) setDriftAlerts(driftJson.alerts);
-        if (Array.isArray(driftJson.anomalies))
-          setAnomalies(driftJson.anomalies);
+        setDriftAlerts(Array.isArray(driftJson.alerts) ? driftJson.alerts : []);
+        setAnomalies(Array.isArray(driftJson.anomalies) ? driftJson.anomalies : []);
       }
       if (txRes.status === 'fulfilled') {
         const txJson = txRes.value;
         const rows = Array.isArray(txJson) ? txJson : txJson.transactions;
-        if (Array.isArray(rows) && rows.length > 0) {
-          setTransactions(rows);
-          setMlSource('live');
-        }
+        const normalizedRows = Array.isArray(rows) ? rows : [];
+        setTransactions(normalizedRows);
+        setMlSource(normalizedRows.length > 0 ? 'live' : 'empty');
       }
+    } finally {
+      setIsLoading(false);
     }
-    void loadMlAnalytics();
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useEffect(() => {
+    void loadMlAnalytics();
+  }, [loadMlAnalytics]);
+
+  // Live cross-page Realtime sync (transactions, accounts, subscriptions)
+  useFinanceSync(loadMlAnalytics);
 
   const availableYears = useMemo(() => {
     const years = new Set<string>();
@@ -282,7 +191,11 @@ export default function AnalyticsPage() {
                 <div className="flex items-center gap-2">
                   <CardTitle>60-Day Future Balance Forecast</CardTitle>
                   <Badge variant={mlSource === 'live' ? 'default' : 'secondary'}>
-                    {mlSource === 'live' ? 'Live FastAPI ML' : 'Preview Mode'}
+                    {isLoading
+                ? 'Syncing...'
+                : mlSource === 'live'
+                  ? 'Live FastAPI ML'
+                  : 'No Transactions Yet'}
                   </Badge>
                 </div>
                 <CardDescription>

@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { apiGet, apiPost } from '@/lib/api-client';
+import { useFinanceSync } from '@/hooks/use-finance-sync';
 import {
   FinancialHealthReport,
   type HealthScoreData,
@@ -86,147 +87,29 @@ const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Other'];
 
 const QUICK_AMOUNTS = [100, 250, 500, 1000, 2500];
 
-const STORAGE_KEY = 'finsaathi_dashboard_txns_v1';
-
-const PREVIEW_SUBSCRIPTIONS: UpcomingSubscription[] = [
-  {
-    merchant_normalized: 'RENT NOBROKER',
-    cadence: 'monthly',
-    avg_amount: 22000,
-    next_due_date: '2027-01-02',
-  },
-  {
-    merchant_normalized: 'HDFC HOME LOAN EMI',
-    cadence: 'monthly',
-    avg_amount: 15200,
-    next_due_date: '2027-01-05',
-  },
-  {
-    merchant_normalized: 'ZERODHA COIN SIP',
-    cadence: 'monthly',
-    avg_amount: 10000,
-    next_due_date: '2027-01-10',
-  },
-  {
-    merchant_normalized: 'AIRTEL BROADBAND',
-    cadence: 'monthly',
-    avg_amount: 999,
-    next_due_date: '2027-01-14',
-  },
-];
-
-const BASE_BALANCE = 149148;
-const BASE_MONTHLY_INCOME = 85000;
-const BASE_MONTHLY_EXPENSE = 53975;
-
-const PREVIEW_RECENT_TXNS: RecentTxnItem[] = [
-  {
-    id: 'seed-1',
-    merchant_normalized: 'SWIGGY',
-    category: 'Food & Dining',
-    amount: 450,
-    txn_type: 'DEBIT',
-    date: '2026-12-24',
-  },
-  {
-    id: 'seed-2',
-    merchant_normalized: 'BESCOM ELECTRICITY',
-    category: 'Utilities & Services',
-    amount: 2180,
-    txn_type: 'DEBIT',
-    date: '2026-12-22',
-  },
-  {
-    id: 'seed-3',
-    merchant_normalized: 'ZEPTO',
-    category: 'Groceries',
-    amount: 640,
-    txn_type: 'DEBIT',
-    date: '2026-12-21',
-  },
-  {
-    id: 'seed-4',
-    merchant_normalized: 'NETFLIX.COM',
-    category: 'Entertainment & Recreation',
-    amount: 649,
-    txn_type: 'DEBIT',
-    date: '2026-12-18',
-  },
-  {
-    id: 'seed-5',
-    merchant_normalized: 'EMPLOYER NEFT SALARY',
-    category: 'Salary',
-    amount: 85000,
-    txn_type: 'CREDIT',
-    date: '2026-12-01',
-  },
-];
-
-function buildPreviewForecast(startingBalance: number): ForecastPoint[] {
-  const start = new Date();
-  let balP50 = startingBalance;
-  let balP10 = startingBalance;
-  let balP90 = startingBalance;
-  const points: ForecastPoint[] = [];
-
-  for (let d = 1; d <= 60; d++) {
-    const dt = new Date(start);
-    dt.setDate(start.getDate() + d);
-    const day = dt.getDate();
-    const inflow = day === 1 ? 85000 : 0;
-    const schedOut =
-      (day === 2 ? 22000 : 0) +
-      (day === 5 ? 15200 : 0) +
-      (day === 10 ? 10000 : 0) +
-      (day === 14 ? 999 : 0);
-    const v50 = dt.getDay() === 0 || dt.getDay() === 6 ? 1450 : 980;
-    const scale = Math.sqrt(1 + 0.015 * d);
-
-    balP50 += inflow - schedOut - v50;
-    balP10 += inflow - schedOut - (v50 + 380 * scale);
-    balP90 += inflow - schedOut - Math.max(0, v50 - 320 * scale);
-
-    points.push({
-      date: dt.toISOString().slice(0, 10),
-      p10: Math.round(balP10),
-      p50: Math.round(balP50),
-      p90: Math.round(balP90),
-      band: [Math.round(balP10), Math.round(balP90)],
-    });
-  }
-  return points;
-}
-
 export default function DashboardPage() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState('overview');
   const [bufferThreshold, setBufferThreshold] = useState(15000);
   const [healthData, setHealthData] = useState<HealthScoreData | null>(null);
-  const [source, setSource] = useState<'live' | 'preview'>('preview');
+  const [isLoading, setIsLoading] = useState(true);
+  const [source, setSource] = useState<'live' | 'empty'>('live');
   const [subscriptions, setSubscriptions] = useState<UpcomingSubscription[]>(
-    PREVIEW_SUBSCRIPTIONS
+    []
   );
-  const [liveAccounts, setLiveAccounts] = useState<{ balance?: number }[] | null>(
-    null
-  );
+  const [liveAccounts, setLiveAccounts] = useState<{ balance?: number }[]>([]);
   const [liveTxns, setLiveTxns] = useState<
-    | {
-        id: string;
-        description: string;
-        merchant_name?: string | null;
-        amount: number;
-        category: string;
-        txn_timestamp: string;
-        transaction_type?: string | null;
-      }[]
-    | null
-  >(null);
-
-  // User-added transactions synced with localStorage so KPIs stay updated on refresh
-  const [addedTxns, setAddedTxns] = useState<RecentTxnItem[]>([]);
-  const [remoteForecast, setRemoteForecast] = useState<ForecastPoint[] | null>(
-    null
-  );
+    {
+      id: string;
+      description: string;
+      merchant_name?: string | null;
+      amount: number;
+      category: string;
+      txn_timestamp: string;
+      transaction_type?: string | null;
+    }[]
+  >([]);
+  const [remoteForecast, setRemoteForecast] = useState<ForecastPoint[]>([]);
 
   // Add Expense / Transaction modal state
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -239,24 +122,8 @@ export default function DashboardPage() {
   );
   const [isSaving, setIsSaving] = useState(false);
 
-  // Load saved user-added transactions on mount
-  useEffect(() => {
+  const loadDashboardMl = useCallback(async () => {
     try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          setAddedTxns(parsed);
-        }
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    async function loadDashboardMl() {
       const [healthRes, fcRes, recRes, accRes, txRes] = await Promise.allSettled([
         apiGet<HealthScoreData>('/api/v1/ml/health-score'),
         apiGet<{ series?: ForecastPoint[]; buffer_threshold?: number }>(
@@ -278,137 +145,112 @@ export default function DashboardPage() {
           }[];
         }>('/api/v1/transactions?limit=100'),
       ]);
-      if (!active) return;
 
       if (healthRes.status === 'fulfilled') {
         const json = healthRes.value;
         if (typeof json.overall_score === 'number') {
           setHealthData(json);
-          setSource('live');
         }
       }
       if (fcRes.status === 'fulfilled') {
         const json = fcRes.value;
-        if (Array.isArray(json.series) && json.series.length > 0) {
-          setRemoteForecast(json.series);
-          if (typeof json.buffer_threshold === 'number') {
-            setBufferThreshold(json.buffer_threshold);
-          }
-          setSource('live');
+        setRemoteForecast(Array.isArray(json.series) ? json.series : []);
+        if (typeof json.buffer_threshold === 'number') {
+          setBufferThreshold(json.buffer_threshold);
         }
       }
       if (recRes.status === 'fulfilled') {
         const json = recRes.value;
-        if (Array.isArray(json.items)) {
-          setSubscriptions(json.items);
-        }
+        setSubscriptions(Array.isArray(json.items) ? json.items : []);
       }
       if (accRes.status === 'fulfilled' && Array.isArray(accRes.value.accounts)) {
         setLiveAccounts(accRes.value.accounts);
-        setSource('live');
       }
       if (
         txRes.status === 'fulfilled' &&
         Array.isArray(txRes.value.transactions)
       ) {
         setLiveTxns(txRes.value.transactions);
-        setSource('live');
+        setSource(txRes.value.transactions.length > 0 ? 'live' : 'empty');
       }
+    } finally {
+      setIsLoading(false);
     }
-    void loadDashboardMl();
-    return () => {
-      active = false;
-    };
   }, []);
 
-  // Recompute KPI totals live from Supabase accounts/transactions (fallback to preview when offline)
+  useEffect(() => {
+    void loadDashboardMl();
+  }, [loadDashboardMl]);
+
+  // Live cross-page Realtime sync (updates instantly when ANY page changes data)
+  useFinanceSync(loadDashboardMl);
+
+  // Compute KPI totals 100% dynamically from live Supabase accounts & transactions
   const { totalBalance, monthlyIncome, monthlyExpense, monthlyNetFlow } =
     useMemo(() => {
-      if (liveAccounts !== null || liveTxns !== null) {
-        const now = new Date();
-        const curMonth = now.getMonth();
-        const curYear = now.getFullYear();
+      const now = new Date();
+      const curMonth = now.getMonth();
+      const curYear = now.getFullYear();
 
-        const txns = liveTxns ?? [];
-        const income = txns
-          .filter((t) => {
-            const d = new Date(t.txn_timestamp);
-            const isCredit =
-              (t.transaction_type || '').toLowerCase() === 'income' ||
-              (!t.transaction_type && Number(t.amount) > 0);
-            return (
-              isCredit &&
-              d.getMonth() === curMonth &&
-              d.getFullYear() === curYear
-            );
-          })
-          .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
+      const income = liveTxns
+        .filter((t) => {
+          const d = new Date(t.txn_timestamp);
+          const isCredit =
+            (t.transaction_type || '').toLowerCase() === 'income' ||
+            (!t.transaction_type && Number(t.amount) > 0);
+          return (
+            isCredit &&
+            d.getMonth() === curMonth &&
+            d.getFullYear() === curYear
+          );
+        })
+        .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
 
-        const expense = txns
-          .filter((t) => {
-            const d = new Date(t.txn_timestamp);
-            const isDebit =
-              (t.transaction_type || '').toLowerCase() === 'expense' ||
-              (!t.transaction_type && Number(t.amount) < 0);
-            return (
-              isDebit &&
-              d.getMonth() === curMonth &&
-              d.getFullYear() === curYear
-            );
-          })
-          .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
+      const expense = liveTxns
+        .filter((t) => {
+          const d = new Date(t.txn_timestamp);
+          const isDebit =
+            (t.transaction_type || '').toLowerCase() === 'expense' ||
+            (!t.transaction_type && Number(t.amount) < 0);
+          return (
+            isDebit &&
+            d.getMonth() === curMonth &&
+            d.getFullYear() === curYear
+          );
+        })
+        .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
 
-        const balance = (liveAccounts ?? []).reduce(
-          (sum, a) => sum + (Number(a.balance) || 0),
-          0
-        );
-        return {
-          totalBalance: balance,
-          monthlyIncome: income,
-          monthlyExpense: expense,
-          monthlyNetFlow: income - expense,
-        };
-      }
-
-      const addedExpense = addedTxns
-        .filter((t) => t.txn_type === 'DEBIT')
-        .reduce((sum, t) => sum + t.amount, 0);
-      const addedIncome = addedTxns
-        .filter((t) => t.txn_type === 'CREDIT')
-        .reduce((sum, t) => sum + t.amount, 0);
-
-      const income = BASE_MONTHLY_INCOME + addedIncome;
-      const expense = BASE_MONTHLY_EXPENSE + addedExpense;
-      const balance = BASE_BALANCE + addedIncome - addedExpense;
+      const balance = liveAccounts.reduce(
+        (sum, a) => sum + (Number(a.balance) || 0),
+        0
+      );
       return {
         totalBalance: balance,
         monthlyIncome: income,
         monthlyExpense: expense,
         monthlyNetFlow: income - expense,
       };
-    }, [liveAccounts, liveTxns, addedTxns]);
+    }, [liveAccounts, liveTxns]);
 
   const recentTxns = useMemo<RecentTxnItem[]>(() => {
-    if (liveTxns !== null) {
-      return liveTxns.slice(0, 8).map((t) => ({
-        id: t.id,
-        merchant_normalized: (t.merchant_name || t.description || 'TRANSACTION').toUpperCase(),
-        category: t.category || 'Transfers & Others',
-        amount: Math.abs(Number(t.amount) || 0),
-        txn_type:
-          (t.transaction_type || '').toLowerCase() === 'income'
-            ? 'CREDIT'
-            : 'DEBIT',
-        date: (t.txn_timestamp || '').slice(0, 10),
-      }));
-    }
-    return [...addedTxns, ...PREVIEW_RECENT_TXNS].slice(0, 8);
-  }, [liveTxns, addedTxns]);
+    return liveTxns.slice(0, 8).map((t) => ({
+      id: t.id,
+      merchant_normalized: (
+        t.merchant_name ||
+        t.description ||
+        'TRANSACTION'
+      ).toUpperCase(),
+      category: t.category || 'Transfers & Others',
+      amount: Math.abs(Number(t.amount) || 0),
+      txn_type:
+        (t.transaction_type || '').toLowerCase() === 'income'
+          ? 'CREDIT'
+          : 'DEBIT',
+      date: (t.txn_timestamp || '').slice(0, 10),
+    }));
+  }, [liveTxns]);
 
-  const forecastSeries = useMemo(
-    () => remoteForecast ?? buildPreviewForecast(totalBalance),
-    [remoteForecast, totalBalance]
-  );
+  const forecastSeries = remoteForecast;
 
   const handleTypeChange = (nextType: 'DEBIT' | 'CREDIT') => {
     setTxnType(nextType);
@@ -442,16 +284,7 @@ export default function DashboardPage() {
 
     setIsSaving(true);
 
-    // Sync immediately to UI state + localStorage
-    const nextAdded = [newTxn, ...addedTxns];
-    setAddedTxns(nextAdded);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextAdded));
-    } catch {
-      // Ignore storage errors
-    }
-
-    // Sync to FastAPI backend using exact TransactionCreate contract + Bearer JWT
+    // Persist directly to Supabase via FastAPI + Bearer JWT; Realtime sync updates every page
     try {
       const created = await apiPost<{
         id: string;
@@ -471,9 +304,20 @@ export default function DashboardPage() {
         source: 'manual',
         txn_timestamp: `${newTxn.date}T12:00:00Z`,
       });
-      setLiveTxns((prev) => [created, ...(prev ?? [])]);
-    } catch {
-      // Already reflected locally if offline
+      setLiveTxns((prev) => [created, ...prev]);
+      setSource('live');
+      void loadDashboardMl();
+    } catch (err) {
+      setIsSaving(false);
+      toast({
+        variant: 'destructive',
+        title: 'Could not save transaction',
+        description:
+          err instanceof Error
+            ? err.message
+            : 'Please check your connection and try again.',
+      });
+      return;
     }
 
     setIsSaving(false);
@@ -505,7 +349,11 @@ export default function DashboardPage() {
             <div className="flex items-center gap-2">
               <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
               <Badge variant={source === 'live' ? 'default' : 'secondary'}>
-                {source === 'live' ? 'Live FastAPI' : 'Preview Mode'}
+                {isLoading
+                  ? 'Syncing...'
+                  : source === 'live'
+                    ? 'Live FastAPI'
+                    : 'No Data Yet'}
               </Badge>
             </div>
             <p className="text-sm text-muted-foreground">

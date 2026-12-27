@@ -665,7 +665,7 @@ export function WhatIfSimulator() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={dataSource === 'live' ? 'default' : 'secondary'}>
-            {dataSource === 'live' ? 'Live FastAPI ML' : 'Preview Mode'}
+            {dataSource === 'live' ? 'Live FastAPI ML' : 'Syncing...'}
           </Badge>
           <Button
             variant="outline"
