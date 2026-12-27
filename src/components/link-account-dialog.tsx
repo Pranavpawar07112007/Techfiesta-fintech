@@ -30,7 +30,6 @@ const accountSchema = z.object({
   name: z.string().min(1, 'Account name is required'),
   institution: z.string().optional(),
   account_type: z.enum(['checking', 'savings', 'credit', 'wallet']),
-  masked_acc_number: z.string().optional(),
   balance: z.coerce.number().finite('Enter a valid numeric balance'),
 });
 
@@ -59,7 +58,6 @@ export function LinkAccountDialog({
       name: '',
       institution: '',
       account_type: 'savings',
-      masked_acc_number: '',
       balance: 0,
     },
   });
@@ -177,19 +175,6 @@ export function LinkAccountDialog({
                     </SelectContent>
                   </Select>
                 )}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="link-masked" className="text-right">
-              Masked A/c
-            </Label>
-            <div className="col-span-3">
-              <Input
-                id="link-masked"
-                {...register('masked_acc_number')}
-                placeholder="e.g., XXXX1234"
               />
             </div>
           </div>

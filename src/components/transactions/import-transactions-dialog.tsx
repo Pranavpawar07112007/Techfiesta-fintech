@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -31,7 +31,15 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import { apiUpload } from '@/lib/api-client';
+import { Label } from '../ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select';
+import { apiGet, apiUpload } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import { formatINR, type PdfIngestResponse } from '@/lib/supabase/types';
 
@@ -58,9 +66,31 @@ export function ImportTransactionsDialog({
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
+  const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<PdfIngestResponse | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    void apiGet<{ accounts?: { id: string; name: string }[] }>('/api/v1/accounts')
+      .then((res) => {
+        if (!active) return;
+        const list = Array.isArray(res.accounts) ? res.accounts : [];
+        setAccounts(list);
+        if (list.length > 0 && !selectedAccountId) {
+          setSelectedAccountId(list[0].id);
+        }
+      })
+      .catch(() => {
+        // Optional account linking still allows upload if accounts fail to load
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, selectedAccountId]);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
@@ -90,6 +120,9 @@ export function ImportTransactionsDialog({
     try {
       const formData = new FormData();
       formData.append('file', file);
+      if (selectedAccountId) {
+        formData.append('account_id', selectedAccountId);
+      }
 
       const response = await apiUpload<PdfIngestResponse>(
         '/api/v1/ingest/pdf',
@@ -151,6 +184,27 @@ export function ImportTransactionsDialog({
                 instead of guessing unverified OCR balances.
               </AlertDescription>
             </Alert>
+
+            {accounts.length > 0 && (
+              <div className="space-y-1.5">
+                <Label htmlFor="pdf-target-account">Link to Account</Label>
+                <Select
+                  value={selectedAccountId}
+                  onValueChange={setSelectedAccountId}
+                >
+                  <SelectTrigger id="pdf-target-account" name="account_id">
+                    <SelectValue placeholder="Choose account for this statement" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {accounts.map((acc) => (
+                      <SelectItem key={acc.id} value={acc.id}>
+                        {acc.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <Button
               variant="outline"

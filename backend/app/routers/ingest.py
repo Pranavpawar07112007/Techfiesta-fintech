@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, File, Header, HTTPException, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
 from supabase import Client
 
@@ -53,6 +53,7 @@ async def upload_pdf(
     user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
     client: Annotated[Client, Depends(get_user_supabase)],
     file: UploadFile = File(...),
+    account_id: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     if file.content_type and "pdf" not in file.content_type.lower() and not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(
@@ -60,7 +61,13 @@ async def upload_pdf(
             detail="Only PDF bank e-statement files are accepted.",
         )
     pdf_bytes = await file.read()
-    return ingest_pdf_statement(client=client, user_id=user.user_id, pdf_bytes=pdf_bytes)
+    clean_account_id = account_id.strip() if account_id and account_id.strip() else None
+    return ingest_pdf_statement(
+        client=client,
+        user_id=user.user_id,
+        pdf_bytes=pdf_bytes,
+        account_id=clean_account_id,
+    )
 
 
 @router.post("/gmail-sync")

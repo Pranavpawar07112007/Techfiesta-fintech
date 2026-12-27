@@ -126,6 +126,8 @@ def normalize_merchant(raw: str) -> str:
         return "UNKNOWN"
 
     text = raw.strip()
+    # Strip PII mask placeholders so merchant names stay clean (e.g. "SWIGGY", not "SWIGGY MASKED VPA")
+    text = re.sub(r"\[?MASKED[_\s][A-Z]+\]?", " ", text, flags=re.IGNORECASE)
     text = _VPA_HANDLE_RE.sub(" ", text)
     text = _INVOICE_TAG_RE.sub(" ", text)
     text = _LONG_DIGITS_RE.sub(" ", text)

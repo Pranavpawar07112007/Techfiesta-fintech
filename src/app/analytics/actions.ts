@@ -7,7 +7,8 @@ export interface AnalyticsTransaction {
   description?: string;
   merchant_normalized?: string;
   amount: number;
-  txn_type?: 'DEBIT' | 'CREDIT';
+  txn_type?: 'DEBIT' | 'CREDIT' | string;
+  transaction_type?: 'income' | 'expense' | 'transfer' | string | null;
   date?: string;
   txn_timestamp?: string;
   category: string;
@@ -54,9 +55,18 @@ export async function getAnalyticsData(
     }
     const monthData = monthlyOverviewMap.get(month)!;
 
-    const isDebit = t.txn_type ? t.txn_type === 'DEBIT' : t.amount < 0;
+    const rawType = String(t.txn_type || t.transaction_type || '').trim().toLowerCase();
+    const isDebit =
+      rawType === 'debit' ||
+      rawType === 'expense' ||
+      (!rawType && Number(t.amount) < 0);
+    const isTransfer = rawType === 'transfer';
     const magnitude = Math.abs(Number(t.amount) || 0);
     const category = t.category || 'Uncategorized';
+
+    if (isTransfer) {
+      return;
+    }
 
     if (isDebit) {
       monthData.expense += magnitude;

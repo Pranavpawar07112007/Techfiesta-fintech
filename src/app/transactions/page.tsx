@@ -694,9 +694,19 @@ export default function TransactionsPage() {
                             <Select
                               value={txn.category}
                               disabled={updatingTxnId === txn.id}
-                              onValueChange={(value) =>
-                                void handleQuickCategoryChange(txn, value)
-                              }
+                              onValueChange={(value) => {
+                                if (value === '__custom__') {
+                                  const entered = window.prompt(
+                                    `Enter a custom category for "${txn.merchant_normalized || txn.merchant_raw || 'this merchant'}" (will be remembered as a Tier-1 rule):`
+                                  );
+                                  const cleaned = entered?.trim();
+                                  if (cleaned) {
+                                    void handleQuickCategoryChange(txn, cleaned);
+                                  }
+                                  return;
+                                }
+                                void handleQuickCategoryChange(txn, value);
+                              }}
                             >
                               <SelectTrigger
                                 className="h-8 text-xs"
@@ -710,6 +720,12 @@ export default function TransactionsPage() {
                                     {cat}
                                   </SelectItem>
                                 ))}
+                                <SelectItem
+                                  value="__custom__"
+                                  className="font-medium text-primary"
+                                >
+                                  + Custom category (remember rule)...
+                                </SelectItem>
                               </SelectContent>
                             </Select>
                             <div className="flex items-center gap-1.5 flex-wrap">
