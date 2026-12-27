@@ -127,11 +127,6 @@ function LoginForm() {
         provider: 'google',
         options: {
           redirectTo,
-          scopes: 'https://www.googleapis.com/auth/gmail.readonly',
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          },
         },
       });
       if (oauthError) {
