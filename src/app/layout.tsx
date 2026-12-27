@@ -4,6 +4,7 @@ import { Toaster } from '@/components/ui/toaster';
 import { ThemeProvider } from '@/components/theme-provider';
 import { PageTransition } from '@/components/page-transition';
 import { AppLayout } from '@/components/app-layout';
+import { GoogleTranslateLoader } from '@/components/google-translate';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -64,6 +65,7 @@ export default function RootLayout({
               <PageTransition>{children}</PageTransition>
             </main>
           </AppLayout>
+          <GoogleTranslateLoader />
           <Toaster />
         </ThemeProvider>
       </body>

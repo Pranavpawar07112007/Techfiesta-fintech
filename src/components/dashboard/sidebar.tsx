@@ -11,6 +11,7 @@ import {
   AreaChart,
   SlidersHorizontal,
   MessageSquare,
+  Settings,
 } from 'lucide-react';
 import { SheetClose } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -32,6 +33,7 @@ const navGroups = [
       { href: '/analytics', label: 'Analytics', icon: AreaChart },
       { href: '/simulator', label: 'What-If Simulator', icon: SlidersHorizontal },
       { href: '/chatbot', label: 'AI Advisor', icon: MessageSquare },
+      { href: '/settings', label: 'Settings', icon: Settings },
     ],
   },
 ];

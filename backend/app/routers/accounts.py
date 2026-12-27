@@ -7,7 +7,7 @@ from supabase import Client
 
 from app.core.auth import AuthUser, verify_supabase_jwt
 from app.core.db_errors import raise_database_error
-from app.core.supabase_client import get_user_supabase
+from app.core.supabase_client import get_service_supabase, get_user_supabase
 from app.schemas.contracts import (
     AccountsResponse,
     ProfileRow,
@@ -112,3 +112,28 @@ def update_profile(
             detail="Profile not found",
         )
     return ProfileRow.model_validate(result.data[0])
+
+
+@router.delete("/api/v1/accounts/me")
+def delete_my_account(
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+) -> dict[str, bool | str]:
+    """Permanently delete the authenticated user's financial data and Auth account."""
+    admin = get_service_supabase()
+    uid = user.user_id
+
+    try:
+        for table in ("transactions", "subscriptions", "merchant_rules", "accounts", "profiles"):
+            admin.table(table).delete().eq("user_id", uid).execute()
+    except APIError as exc:
+        raise_database_error(exc)
+
+    try:
+        admin.auth.admin.delete_user(uid)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Deleted user data, but failed to delete auth user: {exc}",
+        ) from exc
+
+    return {"deleted": True, "user_id": uid}
