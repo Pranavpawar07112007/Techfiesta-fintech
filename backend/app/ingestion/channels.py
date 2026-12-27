@@ -331,9 +331,10 @@ def ingest_pdf_statement(
     user_id: str,
     pdf_bytes: bytes,
     account_id: str | None = None,
+    password: str | None = None,
 ) -> dict[str, Any]:
     """Parse PDF bank statement, categorize rows, verify balance proof, and persist."""
-    parsed = parse_bank_statement_pdf(pdf_bytes)
+    parsed = parse_bank_statement_pdf(pdf_bytes, password=password)
     user_rules = _load_user_rules(client, user_id)
     existing_hashes = _load_existing_dedupe_hashes(client, user_id)
 
@@ -374,10 +375,232 @@ def ingest_pdf_statement(
         except APIError as exc:
             raise_database_error(exc)
 
+    # Auto-reconcile linked account balance when math verification passes
+    balance_updated = False
+    new_balance: float | None = None
+    if account_id and parsed["reconciliation_passed"] and enriched_txns:
+        closing_vals = [
+            float(t["current_balance"])
+            for t in enriched_txns
+            if t.get("current_balance") is not None
+        ]
+        if closing_vals:
+            new_balance = round(closing_vals[-1], 2)
+            try:
+                client.table("accounts").update({"balance": new_balance}).eq(
+                    "id", account_id
+                ).eq("user_id", user_id).execute()
+                balance_updated = True
+            except APIError:
+                pass
+
     return {
         "parsed_count": parsed["parsed_count"],
         "reconciliation_passed": parsed["reconciliation_passed"],
         "mismatched_rows": parsed["mismatched_rows"],
+        "balance_updated": balance_updated,
+        "new_balance": new_balance,
+        "transactions": enriched_txns,
+    }
+
+
+def ingest_csv_statement(
+    client: Client,
+    user_id: str,
+    csv_bytes: bytes,
+    account_id: str | None = None,
+) -> dict[str, Any]:
+    """Parse an Indian bank CSV statement, categorize via ML, dedupe, and persist."""
+    import csv
+    import io
+
+    from app.ingestion.pdf_parser import _parse_date_to_iso, _parse_money, reconcile_statement_rows
+
+    if not csv_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Uploaded CSV file is empty.",
+        )
+
+    text = None
+    for enc in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            text = csv_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Could not decode CSV file encoding.",
+        )
+
+    reader = list(csv.reader(io.StringIO(text)))
+    if len(reader) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="CSV file must contain a header row and at least one transaction row.",
+        )
+
+    # Locate actual header row within first 15 lines (Indian bank CSVs often have metadata lines)
+    header_idx = 0
+    col_map: dict[str, int] = {}
+    for idx, row in enumerate(reader[:15]):
+        lowered = [c.strip().lower() for c in row]
+        tmp: dict[str, int] = {}
+        for ci, label in enumerate(lowered):
+            if "date" in label and "value" not in label and "date" not in tmp:
+                tmp["date"] = ci
+            elif "date" in label and "date" not in tmp:
+                tmp["date"] = ci
+            elif any(k in label for k in ("narration", "description", "particular", "remark", "detail")) and "narration" not in tmp:
+                tmp["narration"] = ci
+            elif any(k in label for k in ("withdrawal", "debit", "dr amt")) and "debit" not in tmp:
+                tmp["debit"] = ci
+            elif any(k in label for k in ("deposit", "credit", "cr amt")) and "credit" not in tmp:
+                tmp["credit"] = ci
+            elif "balance" in label and "balance" not in tmp:
+                tmp["balance"] = ci
+            elif label in {"amount", "txn amount", "transaction amount"} and "amount" not in tmp:
+                tmp["amount"] = ci
+        if "date" in tmp and ("debit" in tmp or "credit" in tmp or "amount" in tmp):
+            header_idx = idx
+            col_map = tmp
+            break
+
+    if not col_map:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Could not detect Date and Debit/Credit/Amount columns in this CSV.",
+        )
+
+    raw_rows: list[dict[str, Any]] = []
+    for row in reader[header_idx + 1 :]:
+        if not row or not any(c.strip() for c in row):
+            continue
+        date_str = row[col_map["date"]].strip() if col_map["date"] < len(row) else ""
+        if not date_str:
+            continue
+        narration = (
+            row[col_map["narration"]].strip()
+            if "narration" in col_map and col_map["narration"] < len(row)
+            else ""
+        )
+        debit = 0.0
+        credit = 0.0
+        balance = (
+            _parse_money(row[col_map["balance"]])
+            if "balance" in col_map and col_map["balance"] < len(row)
+            else None
+        )
+        if "debit" in col_map and col_map["debit"] < len(row):
+            d_val = _parse_money(row[col_map["debit"]])
+            debit = abs(d_val) if d_val is not None else 0.0
+        if "credit" in col_map and col_map["credit"] < len(row):
+            c_val = _parse_money(row[col_map["credit"]])
+            credit = abs(c_val) if c_val is not None else 0.0
+        if "amount" in col_map and col_map["amount"] < len(row) and debit == 0 and credit == 0:
+            amt_raw = row[col_map["amount"]]
+            amt_val = _parse_money(amt_raw)
+            if amt_val is not None:
+                if amt_val < 0:
+                    debit = abs(amt_val)
+                elif re.search(r"\b(cr|credit)\b", amt_raw, re.IGNORECASE):
+                    credit = abs(amt_val)
+                else:
+                    debit = abs(amt_val)
+
+        if debit <= 0 and credit <= 0:
+            continue
+
+        raw_rows.append(
+            {
+                "date": date_str,
+                "txn_timestamp": _parse_date_to_iso(date_str),
+                "narration_raw": narration or "Transaction",
+                "debit": round(debit, 2),
+                "credit": round(credit, 2),
+                "current_balance": round(balance, 2) if balance is not None else None,
+            }
+        )
+
+    reconciliation_passed, mismatched_rows = reconcile_statement_rows(raw_rows)
+    user_rules = _load_user_rules(client, user_id)
+    existing_hashes = _load_existing_dedupe_hashes(client, user_id)
+
+    db_rows: list[dict[str, Any]] = []
+    enriched_txns: list[dict[str, Any]] = []
+
+    for r in raw_rows:
+        txn_type = "CREDIT" if r["credit"] > 0 and r["debit"] == 0 else "DEBIT"
+        amount = r["credit"] if txn_type == "CREDIT" else r["debit"]
+        scrubbed = scrub_pii(r["narration_raw"])
+        cat_res = _safe_categorize(
+            merchant_raw=scrubbed,
+            narration=scrubbed,
+            amount=float(amount),
+            txn_type=txn_type,
+            user_rules=user_rules,
+        )
+        txn_enriched = {
+            "date": r["date"],
+            "txn_timestamp": r["txn_timestamp"],
+            "merchant_raw": scrubbed,
+            "merchant_normalized": cat_res["merchant_normalized"],
+            "narration_scrubbed": scrubbed,
+            "amount": round(float(amount), 2),
+            "debit": r["debit"],
+            "credit": r["credit"],
+            "txn_type": txn_type,
+            "mode": "BANK",
+            "current_balance": r["current_balance"],
+            "category": cat_res["category"],
+            "category_confidence": cat_res["confidence"],
+            "category_source": cat_res["source"],
+            "dedupe_hash": make_dedupe_hash(
+                user_id,
+                str(r["txn_timestamp"]),
+                float(amount),
+                str(cat_res["merchant_normalized"]),
+                txn_type,
+            ),
+        }
+        enriched_txns.append(txn_enriched)
+        if txn_enriched["dedupe_hash"] not in existing_hashes and txn_enriched["amount"] > 0:
+            db_rows.append(_to_db_transaction_row(user_id, account_id, txn_enriched, source="csv"))
+            existing_hashes.add(txn_enriched["dedupe_hash"])
+
+    if db_rows:
+        try:
+            for i in range(0, len(db_rows), 100):
+                client.table("transactions").insert(db_rows[i : i + 100]).execute()
+        except APIError as exc:
+            raise_database_error(exc)
+
+    balance_updated = False
+    new_balance: float | None = None
+    if account_id and reconciliation_passed and enriched_txns:
+        closing_vals = [
+            float(t["current_balance"])
+            for t in enriched_txns
+            if t.get("current_balance") is not None
+        ]
+        if closing_vals:
+            new_balance = round(closing_vals[-1], 2)
+            try:
+                client.table("accounts").update({"balance": new_balance}).eq(
+                    "id", account_id
+                ).eq("user_id", user_id).execute()
+                balance_updated = True
+            except APIError:
+                pass
+
+    return {
+        "parsed_count": len(enriched_txns),
+        "reconciliation_passed": reconciliation_passed,
+        "mismatched_rows": mismatched_rows,
+        "balance_updated": balance_updated,
+        "new_balance": new_balance,
         "transactions": enriched_txns,
     }
 

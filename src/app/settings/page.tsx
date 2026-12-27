@@ -324,6 +324,23 @@ export default function SettingsPage() {
         </CardFooter>
       </Card>
 
+      {/* Privacy & Data Control */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <Check className="size-5 text-emerald-600 dark:text-emerald-400" />
+            Privacy &amp; AI Data Handling
+          </CardTitle>
+          <CardDescription>
+            FinSaathi scrubs Indian account numbers, card digits, UPI VPAs,
+            UTR/reference IDs, and phone numbers locally before any AI call.
+            Currency amounts and merchant names are tagged{' '}
+            <code className="font-mono text-xs">translate=&quot;no&quot;</code>{' '}
+            so translation never alters your figures.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+
       {/* Danger Zone: Complete Account Deletion */}
       <Card className="border-destructive/40">
         <CardHeader>

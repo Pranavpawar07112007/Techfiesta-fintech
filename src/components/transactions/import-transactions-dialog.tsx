@@ -31,6 +31,7 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
+import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import {
   Select,
@@ -66,6 +67,7 @@ export function ImportTransactionsDialog({
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
+  const [pdfPassword, setPdfPassword] = useState('');
   const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
@@ -96,16 +98,19 @@ export function ImportTransactionsDialog({
     const selected = event.target.files?.[0];
     if (!selected) return;
 
+    const lowerName = selected.name.toLowerCase();
     if (
       selected.type === 'application/pdf' ||
-      selected.name.toLowerCase().endsWith('.pdf')
+      lowerName.endsWith('.pdf') ||
+      selected.type === 'text/csv' ||
+      lowerName.endsWith('.csv')
     ) {
       setFile(selected);
       setError(null);
       setResult(null);
     } else {
       setFile(null);
-      setError('Please upload a digital bank e-statement PDF file.');
+      setError('Please upload a digital bank statement PDF or CSV file.');
     }
   };
 
@@ -118,23 +123,31 @@ export function ImportTransactionsDialog({
     setIsUploading(true);
     setError(null);
     try {
+      const isCsv = file.name.toLowerCase().endsWith('.csv');
       const formData = new FormData();
       formData.append('file', file);
       if (selectedAccountId) {
         formData.append('account_id', selectedAccountId);
       }
+      if (!isCsv && pdfPassword.trim()) {
+        formData.append('password', pdfPassword.trim());
+      }
 
-      const response = await apiUpload<PdfIngestResponse>(
-        '/api/v1/ingest/pdf',
-        formData
-      );
+      const response = await apiUpload<
+        PdfIngestResponse & { balance_updated?: boolean; new_balance?: number | null }
+      >(isCsv ? '/api/v1/ingest/csv' : '/api/v1/ingest/pdf', formData);
       setResult(response);
+
+      const balNote =
+        response.balance_updated && response.new_balance != null
+          ? ` Account balance synced to ${formatINR(response.new_balance)}.`
+          : '';
 
       toast({
         title: response.reconciliation_passed
-          ? 'PDF Imported & Math Verified'
-          : 'PDF Imported (Check Reconciliation)',
-        description: `Parsed and imported ${response.parsed_count} transaction(s).`,
+          ? `${isCsv ? 'CSV' : 'PDF'} Imported & Math Verified`
+          : `${isCsv ? 'CSV' : 'PDF'} Imported (Check Reconciliation)`,
+        description: `Parsed and imported ${response.parsed_count} transaction(s).${balNote}`,
       });
       onSuccess?.();
     } catch (err) {
@@ -150,6 +163,7 @@ export function ImportTransactionsDialog({
 
   const handleClose = () => {
     setFile(null);
+    setPdfPassword('');
     setIsUploading(false);
     setError(null);
     setResult(null);
@@ -163,14 +177,14 @@ export function ImportTransactionsDialog({
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5 text-primary" />
-            Import Digital Bank e-Statement (PDF)
-          </DialogTitle>
-          <DialogDescription>
-            Extracts tables with <code>pdfplumber</code>, scrubs Indian PII, and
-            verifies running-balance arithmetic on every row.
-          </DialogDescription>
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5 text-primary" />
+              Import Bank Statement (PDF or CSV)
+            </DialogTitle>
+            <DialogDescription>
+              Supports digital bank e-statement PDFs (including password-protected)
+              and CSV exports with PII scrubbing and running-balance verification.
+            </DialogDescription>
         </DialogHeader>
 
         {!result ? (
@@ -213,16 +227,35 @@ export function ImportTransactionsDialog({
             >
               <Upload className="h-6 w-6 text-muted-foreground" />
               <span>
-                {file ? `Selected: ${file.name}` : 'Select Bank Statement PDF'}
+                {file
+                  ? `Selected: ${file.name}`
+                  : 'Select Bank Statement (PDF or CSV)'}
               </span>
             </Button>
             <input
               ref={pdfInputRef}
               type="file"
-              accept="application/pdf,.pdf"
+              accept="application/pdf,.pdf,text/csv,.csv"
               className="hidden"
               onChange={handleFileChange}
             />
+
+            {file && file.name.toLowerCase().endsWith('.pdf') && (
+              <div className="space-y-1.5">
+                <Label htmlFor="pdf-statement-password">
+                  PDF Password (optional)
+                </Label>
+                <Input
+                  id="pdf-statement-password"
+                  name="pdf_password"
+                  type="password"
+                  placeholder="For encrypted statements (usually DOB or Customer ID)"
+                  value={pdfPassword}
+                  onChange={(e) => setPdfPassword(e.target.value)}
+                  autoComplete="off"
+                />
+              </div>
+            )}
 
             {file && (
               <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">

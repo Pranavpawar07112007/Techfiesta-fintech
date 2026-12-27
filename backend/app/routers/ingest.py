@@ -11,6 +11,7 @@ from supabase import Client
 from app.core.auth import AuthUser, verify_supabase_jwt
 from app.core.supabase_client import get_service_supabase, get_user_supabase
 from app.ingestion.channels import (
+    ingest_csv_statement,
     ingest_gmail_alerts,
     ingest_pdf_statement,
     ingest_rebit_demo,
@@ -54,6 +55,7 @@ async def upload_pdf(
     client: Annotated[Client, Depends(get_user_supabase)],
     file: UploadFile = File(...),
     account_id: Annotated[str | None, Form()] = None,
+    password: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     if file.content_type and "pdf" not in file.content_type.lower() and not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(
@@ -62,10 +64,34 @@ async def upload_pdf(
         )
     pdf_bytes = await file.read()
     clean_account_id = account_id.strip() if account_id and account_id.strip() else None
+    clean_password = password if password else None
     return ingest_pdf_statement(
         client=client,
         user_id=user.user_id,
         pdf_bytes=pdf_bytes,
+        account_id=clean_account_id,
+        password=clean_password,
+    )
+
+
+@router.post("/csv")
+async def upload_csv(
+    user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
+    client: Annotated[Client, Depends(get_user_supabase)],
+    file: UploadFile = File(...),
+    account_id: Annotated[str | None, Form()] = None,
+) -> dict[str, Any]:
+    if not (file.filename or "").lower().endswith(".csv"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only CSV bank statement files are accepted.",
+        )
+    csv_bytes = await file.read()
+    clean_account_id = account_id.strip() if account_id and account_id.strip() else None
+    return ingest_csv_statement(
+        client=client,
+        user_id=user.user_id,
+        csv_bytes=csv_bytes,
         account_id=clean_account_id,
     )
 

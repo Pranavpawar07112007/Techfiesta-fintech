@@ -681,7 +681,8 @@ export default function TransactionsPage() {
                           {(txn.txn_timestamp || '').slice(0, 10)}
                         </TableCell>
                         <TableCell
-                          className={`text-right whitespace-nowrap font-medium tabular-nums ${isDebit
+                          translate="no"
+                          className={`notranslate text-right whitespace-nowrap font-medium tabular-nums ${isDebit
                             ? 'text-foreground'
                             : 'text-emerald-700 dark:text-emerald-400'
                             }`}

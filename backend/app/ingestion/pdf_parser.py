@@ -415,10 +415,15 @@ def reconcile_statement_rows(rows: list[dict[str, Any]]) -> tuple[bool, list[dic
     return (len(mismatched) == 0), mismatched
 
 
-def parse_bank_statement_pdf(pdf_bytes: bytes) -> dict[str, Any]:
+def parse_bank_statement_pdf(
+    pdf_bytes: bytes,
+    password: str | None = None,
+) -> dict[str, Any]:
     """Extract & mathematically verify transactions from a digital bank e-statement PDF.
 
-    Raises HTTP 422 if the PDF contains no extractable text (scanned image PDF).
+    Supports optional `password` for encrypted Indian bank e-statements.
+    Raises HTTP 422 if the PDF is empty, encrypted with wrong/missing password,
+    or contains no extractable text (scanned image PDF).
     """
     if not pdf_bytes:
         raise HTTPException(
@@ -430,7 +435,10 @@ def parse_bank_statement_pdf(pdf_bytes: bytes) -> dict[str, Any]:
     all_text_parts: list[str] = []
 
     try:
-        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        open_kwargs: dict[str, Any] = {}
+        if password:
+            open_kwargs["password"] = password
+        with pdfplumber.open(io.BytesIO(pdf_bytes), **open_kwargs) as pdf:
             for page in pdf.pages:
                 page_text = (page.extract_text(x_tolerance=2, y_tolerance=3) or "").strip()
                 if not page_text:
@@ -446,6 +454,12 @@ def parse_bank_statement_pdf(pdf_bytes: bytes) -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
+        err_lower = str(exc).lower()
+        if "password" in err_lower or "encrypt" in err_lower or "decrypt" in err_lower:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="This PDF is password-protected. Enter the statement password (usually DOB or Customer ID) and try again.",
+            ) from exc
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Could not read PDF file: {exc}. Please upload a valid digital bank e-statement PDF.",

@@ -43,8 +43,45 @@ _SYSTEM_PROMPT = (
     "existing fits cleanly. Never echo merchant names or raw numbers as the sub-category."
 )
 
-# In-memory cache: (parent_category, merchant_normalized, amount_bucket, txn_type) -> (subcategory, confidence)
+# Disk-backed persistent cache so learned merchant sub-categories survive restarts
+_CACHE_FILE = Path(__file__).resolve().parent / "artifacts" / "subcat_cache.json"
 _SUBCAT_CACHE: dict[tuple[str, str, str, str], tuple[str, float]] = {}
+
+
+def _load_disk_cache() -> None:
+    if not _CACHE_FILE.exists():
+        return
+    try:
+        raw = json.loads(_CACHE_FILE.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                parts = str(k).split("||")
+                if len(parts) == 4 and isinstance(v, list) and len(v) == 2:
+                    _SUBCAT_CACHE[(parts[0], parts[1], parts[2], parts[3])] = (
+                        str(v[0]),
+                        float(v[1]),
+                    )
+    except Exception:
+        pass
+
+
+def _save_disk_cache() -> None:
+    try:
+        _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        serializable = {
+            "||".join(k): [v[0], v[1]] for k, v in _SUBCAT_CACHE.items()
+        }
+        tmp_path = _CACHE_FILE.with_suffix(".tmp")
+        tmp_path.write_text(
+            json.dumps(serializable, ensure_ascii=False, indent=0),
+            encoding="utf-8",
+        )
+        tmp_path.replace(_CACHE_FILE)
+    except Exception:
+        pass
+
+
+_load_disk_cache()
 
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _SAL_WORD_RE = re.compile(r"\b(?:SALARY|SAL|PAYROLL)\b", re.IGNORECASE)
@@ -274,6 +311,8 @@ def infer_subcategories_batch(
                         val = resolved[req_key]
                         _SUBCAT_CACHE[cache_key] = val
                         fresh_results[cache_key] = val
+                if fresh_results:
+                    _save_disk_cache()
             except Exception:
                 # Graceful fallback on timeout / API error / malformed JSON
                 continue

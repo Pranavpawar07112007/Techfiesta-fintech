@@ -308,9 +308,19 @@ def forecast_cashflow_60d(
             }
         )
 
+    history_days = int(len(daily_var))
+    confidence_level = (
+        "high"
+        if history_days >= 60
+        else "medium"
+        if history_days >= 21
+        else "low_cold_start"
+    )
     last = series[-1]
     return {
         "horizon_days": horizon_days,
+        "history_days": history_days,
+        "confidence_level": confidence_level,
         "buffer_threshold": _safe_round(buffer_val, 2),
         "breach_date_p50": breach_date_p50,
         "breach_date_p10": breach_date_p10,
