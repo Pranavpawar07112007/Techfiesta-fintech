@@ -8,7 +8,9 @@ import {
   Globe,
   Loader2,
   RotateCcw,
+  Save,
   Trash2,
+  User,
 } from 'lucide-react';
 import {
   Card,
@@ -33,7 +35,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
-import { apiDelete } from '@/lib/api-client';
+import { apiDelete, apiGet, apiPatch } from '@/lib/api-client';
 import { createClient } from '@/lib/supabase/client';
 import {
   applyGoogleTranslateLanguage,
@@ -48,6 +50,10 @@ export default function SettingsPage() {
 
   const [selectedLang, setSelectedLang] = useState('en');
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [fullName, setFullName] = useState('');
+  const [monthlyIncome, setMonthlyIncome] = useState('');
+  const [liquidityBuffer, setLiquidityBuffer] = useState('15000');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [confirmText, setConfirmText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -56,8 +62,83 @@ export default function SettingsPage() {
     const supabase = createClient();
     void supabase.auth.getUser().then(({ data }) => {
       setUserEmail(data.user?.email ?? null);
+      const metaName =
+        (data.user?.user_metadata?.full_name as string | undefined) ||
+        (data.user?.user_metadata?.name as string | undefined) ||
+        '';
+      setFullName(metaName);
     });
+    void apiGet<{
+      profile?: {
+        liquidity_buffer_target?: number | null;
+        monthly_income_estimate?: number | null;
+      } | null;
+    }>('/api/v1/accounts')
+      .then((res) => {
+        if (res.profile) {
+          setLiquidityBuffer(
+            String(res.profile.liquidity_buffer_target ?? 15000)
+          );
+          setMonthlyIncome(
+            res.profile.monthly_income_estimate != null
+              ? String(res.profile.monthly_income_estimate)
+              : ''
+          );
+        }
+      })
+      .catch(() => {
+        // Leave inputs editable if backend is momentarily offline
+      });
   }, []);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedBuffer = Number(liquidityBuffer);
+    const parsedIncome = monthlyIncome.trim() === '' ? 0 : Number(monthlyIncome);
+    if (!Number.isFinite(parsedBuffer) || parsedBuffer < 0) {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid liquidity buffer',
+        description: 'Enter a number greater than or equal to ₹0.',
+      });
+      return;
+    }
+    if (!Number.isFinite(parsedIncome) || parsedIncome < 0) {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid monthly income',
+        description: 'Enter a number greater than or equal to ₹0.',
+      });
+      return;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const supabase = createClient();
+      const { error: authErr } = await supabase.auth.updateUser({
+        data: { full_name: fullName.trim() },
+      });
+      if (authErr) throw authErr;
+
+      await apiPatch('/api/v1/accounts/profile', {
+        liquidity_buffer_target: parsedBuffer,
+        monthly_income_estimate: parsedIncome,
+      });
+
+      toast({
+        title: 'Profile updated',
+        description: 'Your name and financial targets have been saved.',
+      });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not update profile',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   const handleLanguageSelect = (code: string, label: string) => {
     setSelectedLang(code);
@@ -101,10 +182,89 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Choose your preferred Indian language across FinSaathi or permanently
-          delete your account.
+          Update your profile details, choose your preferred Indian language
+          across FinSaathi, or permanently delete your account.
         </p>
       </div>
+
+      {/* User Details */}
+      <Card>
+        <form onSubmit={handleSaveProfile}>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <User className="size-5 text-primary" />
+              User Details
+            </CardTitle>
+            <CardDescription>
+              Update your display name and default cash-flow targets used by the
+              forecaster and health score.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="settings-full-name">Full Name</Label>
+              <Input
+                id="settings-full-name"
+                name="fullName"
+                placeholder="Your full name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="settings-email">Email Address</Label>
+              <Input
+                id="settings-email"
+                name="email"
+                value={userEmail ?? ''}
+                disabled
+                readOnly
+                className="bg-muted/50"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="settings-monthly-income">
+                Monthly Income Estimate (₹)
+              </Label>
+              <Input
+                id="settings-monthly-income"
+                name="monthlyIncome"
+                type="number"
+                min="0"
+                step="100"
+                placeholder="e.g. 85000"
+                value={monthlyIncome}
+                onChange={(e) => setMonthlyIncome(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="settings-liquidity-buffer">
+                Liquidity Buffer Target (₹)
+              </Label>
+              <Input
+                id="settings-liquidity-buffer"
+                name="liquidityBuffer"
+                type="number"
+                min="0"
+                step="500"
+                placeholder="e.g. 15000"
+                value={liquidityBuffer}
+                onChange={(e) => setLiquidityBuffer(e.target.value)}
+              />
+            </div>
+          </CardContent>
+          <CardFooter className="flex justify-end border-t pt-4">
+            <Button type="submit" disabled={isSavingProfile}>
+              {isSavingProfile ? (
+                <Loader2 className="mr-2 size-4 animate-spin" />
+              ) : (
+                <Save className="mr-2 size-4" />
+              )}
+              Save Details
+            </Button>
+          </CardFooter>
+        </form>
+      </Card>
 
       {/* Preferred Indian Language (Google Translate) */}
       <Card>
