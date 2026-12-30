@@ -427,7 +427,7 @@ _UPI_AMOUNT_RE = re.compile(
     re.IGNORECASE,
 )
 _UPI_NOISE_TAIL_RE = re.compile(
-    r"\s+(?:DEBIT|CREDIT|Transaction\s+ID|UTR|Paid\s+by|Debited\s+from|Credited\s+to|UPI\s+Transaction|₹|INR|Rs\.?).*$",
+    r"\s+(?:DEBIT|CREDIT|Transaction\s+ID|UTR|Paid\s+by|Debited\s+from|Credited\s+to|UPI\s+Transaction|[+\-−]?\s*(?:₹|INR|Rs\.?)).*$",
     re.IGNORECASE,
 )
 
@@ -480,6 +480,14 @@ def _extract_upi_statement_rows(full_text: str) -> list[dict[str, Any]]:
         if not dir_match:
             i += 1
             continue
+
+        # In Google Pay PDFs, CREDIT entries have a secondary metadata line
+        # ("Paid to <Bank> 4821") right after "UPI Transaction ID: ...".
+        # Skip it so it is never counted as a duplicate DEBIT transaction.
+        if i > 0 and re.search(r"(?:UPI\s+Transaction\s+ID|UTR\s+(?:No|Number))", lines[i - 1], re.IGNORECASE):
+            if re.match(r"^\s*Paid\s+to\b", line, re.IGNORECASE):
+                i += 1
+                continue
 
         direction_raw = dir_match.group(1).lower()
         merchant_part = dir_match.group(2).strip()

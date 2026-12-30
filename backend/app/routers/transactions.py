@@ -60,7 +60,7 @@ def create_transaction(
     user: Annotated[AuthUser, Depends(verify_supabase_jwt)],
     client: Annotated[Client, Depends(get_user_supabase)],
 ) -> TransactionRow:
-    row = payload.model_dump(exclude_none=True)
+    row = payload.model_dump(mode="json", exclude_none=True)
     row["user_id"] = user.user_id
     try:
         result = client.table("transactions").insert(row).execute()

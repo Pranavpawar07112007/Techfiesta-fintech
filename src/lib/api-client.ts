@@ -40,6 +40,22 @@ async function parseErrorMessage(response: Response): Promise<{ message: string;
     if (typeof body.detail === 'string') {
       return { message: body.detail, detail: body };
     }
+    if (Array.isArray(body.detail) && body.detail.length > 0) {
+      const formatted = body.detail
+        .map((item) => {
+          if (item && typeof item === 'object') {
+            const entry = item as { loc?: unknown[]; msg?: string };
+            const field = Array.isArray(entry.loc)
+              ? entry.loc.filter((p) => p !== 'body').join('.')
+              : '';
+            const msg = typeof entry.msg === 'string' ? entry.msg : JSON.stringify(item);
+            return field ? `${field}: ${msg}` : msg;
+          }
+          return String(item);
+        })
+        .join('; ');
+      return { message: formatted || fallback, detail: body };
+    }
     if (typeof body.message === 'string') {
       return { message: body.message, detail: body };
     }
