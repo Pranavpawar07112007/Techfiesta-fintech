@@ -110,17 +110,19 @@ export function AddTransactionDialog({
       const result = await apiPost<CategorizeResponse>(
         '/api/v1/ml/categorize',
         {
-          merchant_raw: merchantRaw,
-          narration: merchantRaw,
-          amount: Number.isFinite(amount) ? amount : 0,
-          txn_type: txnType,
+          description: merchantRaw,
+          merchant_name: merchantRaw,
+          amount: Number.isFinite(amount)
+            ? txnType === 'CREDIT'
+              ? Math.abs(amount)
+              : -Math.abs(amount)
+            : 0,
         }
       );
       setValue('category', result.category);
       const confPct = Math.round(result.confidence * 100);
       setPredictionHint(
-        `Predicted "${result.category}" via ${result.source} (${confPct}% confidence)${result.needs_review ? ' — Needs Review' : ''
-        }`
+        `Predicted "${result.category}" (${confPct}% confidence)`
       );
     } catch (err) {
       toast({
@@ -139,23 +141,27 @@ export function AddTransactionDialog({
   const onSubmit = async (data: TransactionFormData) => {
     setFormError(null);
     try {
+      const cleanMerchant = data.merchant_raw.trim();
       const created = await apiPost<TransactionRow>('/api/v1/transactions', {
-        merchant_raw: data.merchant_raw.trim(),
-        amount: Math.abs(data.amount),
-        txn_type: data.txn_type,
-        mode: data.mode,
+        description: cleanMerchant,
+        merchant_name: cleanMerchant,
+        amount:
+          data.txn_type === 'CREDIT'
+            ? Math.abs(data.amount)
+            : -Math.abs(data.amount),
+        category: data.category || 'Transfers & Others',
+        transaction_type: data.txn_type === 'CREDIT' ? 'income' : 'expense',
+        payment_method: data.mode || 'UPI',
+        source: 'manual',
         txn_timestamp: `${data.txn_timestamp}T12:00:00Z`,
         ...(data.account_id ? { account_id: data.account_id } : {}),
-        ...(data.category ? { category: data.category } : {}),
       });
 
       if (data.category) {
         try {
           await apiPost<FeedbackResponse>('/api/v1/ml/feedback', {
-            transaction_id: created?.id ?? null,
-            merchant_normalized:
-              created?.merchant_normalized || data.merchant_raw.trim(),
-            corrected_category: data.category,
+            merchant_name: created?.merchant_name || cleanMerchant,
+            category: data.category,
           });
           toast({
             title: 'Transaction Added',
