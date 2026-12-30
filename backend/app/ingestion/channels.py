@@ -370,8 +370,8 @@ def ingest_pdf_statement(
 
     if db_rows:
         try:
-            for i in range(0, len(db_rows), 100):
-                client.table("transactions").insert(db_rows[i : i + 100]).execute()
+            for i in range(0, len(db_rows), 500):
+                client.table("transactions").insert(db_rows[i : i + 500]).execute()
         except APIError as exc:
             raise_database_error(exc)
 
@@ -572,8 +572,8 @@ def ingest_csv_statement(
 
     if db_rows:
         try:
-            for i in range(0, len(db_rows), 100):
-                client.table("transactions").insert(db_rows[i : i + 100]).execute()
+            for i in range(0, len(db_rows), 500):
+                client.table("transactions").insert(db_rows[i : i + 500]).execute()
         except APIError as exc:
             raise_database_error(exc)
 

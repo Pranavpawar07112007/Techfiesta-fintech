@@ -216,7 +216,7 @@ def categorize_transaction(
     # Tier 2: TF-IDF + LogisticRegression classifier
     if result is None:
         model_input = build_model_input(
-            f"{merchant_raw or ''} {narration or ''}".strip(),
+            f"{merchant_norm} {narration or ''}".strip(),
             amount=amount,
             txn_type=txn_type,
         )
@@ -225,6 +225,19 @@ def categorize_transaction(
         best_idx = int(proba.argmax())
         category = str(model.classes_[best_idx])
         confidence = round(float(proba[best_idx]), 3)
+
+        # Sanity guard: a CREDIT deposit should never be labeled as an expense utility/rent/EMI
+        is_credit = (txn_type or "").strip().upper() in {"CREDIT", "CR", "INCOME"}
+        if is_credit and category in {
+            "Utilities & Services",
+            "Housing & Rent",
+            "Food & Dining",
+            "Transportation",
+            "Entertainment & Recreation",
+            "Healthcare & Medical",
+        }:
+            category = "Income" if any(k in narration_upper for k in ("SAL", "PAYROLL", "REFUND", "DIVIDEND", "INTEREST", "CASHBACK")) else "Transfers & Others"
+            confidence = min(confidence, 0.65)
 
         # Tier 3: Review gate
         result = {

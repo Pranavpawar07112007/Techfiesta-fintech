@@ -633,49 +633,38 @@ export default function TransactionsPage() {
                             />
                           </TableCell>
                         )}
-                        <TableCell className="min-w-[260px]">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium">
-                              {txn.merchant_normalized || txn.merchant_name || txn.merchant_raw || txn.description}
-                            </span>
-                            {(txn.mode || txn.payment_method) && (
-                              <Badge variant="secondary" className="text-[10px]">
-                                {txn.mode || txn.payment_method}
-                              </Badge>
-                            )}
-                            {txn.is_recurring && (
-                              <Badge
-                                variant="outline"
-                                className="text-[10px] gap-1"
-                              >
-                                <Repeat className="h-3 w-3" />
-                                Recurring
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  <p>
-                                    PII scrubbed (account digits, VPAs, UTR
-                                    refs, and phone numbers masked)
-                                  </p>
-                                </TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-                            <span className="font-mono truncate max-w-[420px]">
-                              {txn.narration_scrubbed || txn.description || txn.merchant_raw}
-                            </span>
-                          </div>
-                          {txn.account_id && accountsMap.get(txn.account_id) && (
-                            <p className="text-[11px] text-muted-foreground mt-0.5">
-                              {accountsMap.get(txn.account_id)}
-                            </p>
-                          )}
+                        <TableCell className="min-w-[200px]">
+                          <span className="font-medium">
+                            {(() => {
+                              const raw = String(
+                                txn.narration_scrubbed ||
+                                  txn.description ||
+                                  txn.merchant_normalized ||
+                                  txn.merchant_name ||
+                                  txn.merchant_raw ||
+                                  'UNKNOWN'
+                              );
+                              const upiMatch = raw.match(
+                                /UPI\s*\/\s*(?:DR|CR)\s*\/\s*[^/\s]+\s*\/\s*([^/]+)/i
+                              );
+                              if (upiMatch && upiMatch[1] && !/MASKED/i.test(upiMatch[1])) {
+                                return upiMatch[1].trim().toUpperCase();
+                              }
+                              const cleaned = String(
+                                txn.merchant_normalized ||
+                                  txn.merchant_name ||
+                                  txn.merchant_raw ||
+                                  raw
+                              )
+                                .replace(/\[?MASKED[_\s][A-Z]+\]?/gi, ' ')
+                                .replace(/^\s*\d{1,2}\s*[/-]?\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\s*/g, '')
+                                .replace(/\b(?:DEP|WDL|TFR|UPI|DR|CR|NEFT|IMPS|ACH|NACH|PAYM|PAYTMQR\w*|GPAY\w*|VYAPAR\w*|SBIN|YESB|UTIB|HDFC|ICIC|KKBK|CNRB|BARB|PUNB|AIRP|PYTM)\b/gi, ' ')
+                                .replace(/\b(?:AT|BRANCH)\s+[A-Z0-9\s\-]+$/i, '')
+                                .replace(/\s+/g, ' ')
+                                .trim();
+                              return cleaned ? cleaned.toUpperCase() : 'TRANSACTION';
+                            })()}
+                          </span>
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                           {(txn.txn_timestamp || '').slice(0, 10)}

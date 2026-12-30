@@ -9,7 +9,7 @@ import { isSupabaseConfigured } from '@/lib/supabase/config';
  * and `subscriptions`. Debounces bursts (e.g. PDF or ReBIT bulk inserts) so
  * dashboards, analytics, and simulators refresh cleanly together without thrashing.
  */
-export function useFinanceSync(onChange: () => void, debounceMs = 450): void {
+export function useFinanceSync(onChange: () => void, debounceMs = 150): void {
   const instanceId = useId();
   const callbackRef = useRef(onChange);
   callbackRef.current = onChange;

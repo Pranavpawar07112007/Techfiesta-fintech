@@ -115,27 +115,59 @@ def _txn_type_token(txn_type: str | None) -> str | None:
     return None
 
 
+_SBI_UPI_MERCHANT_RE = re.compile(
+    r"UPI\s*/\s*(?:DR|CR)\s*/\s*[^/\s]+\s*/\s*([^/]+)",
+    re.IGNORECASE,
+)
+_LEADING_DATE_RE = re.compile(
+    r"^\s*\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\b",
+    re.IGNORECASE,
+)
+_LEADING_SHORT_DATE_RE = re.compile(r"^\s*\d{1,2}\s+\d{1,2}\b")
+_BRANCH_TAIL_RE = re.compile(r"\b(?:AT|BRANCH)\s+[A-Z0-9\s\-]+$", re.IGNORECASE)
+_BANK_CODE_NOISE = frozenset({
+    "DR", "CR", "UPI", "ACH", "NACH", "IMPS", "NEFT", "RTGS", "POS",
+    "TO", "BY", "DEP", "WDL", "TFR", "TXN", "REF", "PAYM", "PAYTM",
+    "GPAY", "VYAPAR", "PHONEPE", "SBIN", "YESB", "UTIB", "HDFC", "ICIC",
+    "KKBK", "CNRB", "BARB", "PUNB", "AIRP", "PYTM", "IDFB", "INDB",
+    "MAHB", "IBKL", "UBIN", "IOBA", "CBIN", "BKID", "UCBA", "PSIB",
+})
+_QR_NOISE_RE = re.compile(r"\b(?:PAYTMQR\w*|GPAY\w*|VYAPAR\w*|Q\d{4,}\w*)\b", re.IGNORECASE)
+
+
 def normalize_merchant(raw: str) -> str:
     """Normalize a raw Indian bank/UPI merchant string for matching & display.
 
-    Strips UPI/DR/CR/ACH/NACH/IMPS/NEFT prefixes, UTR/Ref numbers (>= 6 digits),
-    VPA bank handles (@okicici, @ybl, @oksbi, @okaxis, @okhdfcbank, @paytm, etc.),
-    and extra punctuation, returning an uppercase string.
+    Extracts the clean merchant name from SBI/HDFC/ICICI slash-delimited UPI
+    narrations (`UPI/DR/<ref>/<MERCHANT>/<IFSC>/...`), strips dates, branch
+    tails (`AT KHARADI MAGARPATTA`), UTR/Ref numbers (>= 4 digits), VPA handles,
+    [MASKED_*] tokens, and bank/QR noise.
     """
     if not raw:
         return "UNKNOWN"
 
     text = raw.strip()
-    # Strip PII mask placeholders so merchant names stay clean (e.g. "SWIGGY", not "SWIGGY MASKED VPA")
+    # Direct extraction for standard Indian bank slash-delimited UPI strings
+    upi_match = _SBI_UPI_MERCHANT_RE.search(text)
+    if upi_match:
+        extracted = upi_match.group(1).strip()
+        if extracted and "MASKED" not in extracted.upper():
+            text = extracted
+
+    # Strip PII mask placeholders so merchant names stay clean
     text = re.sub(r"\[?MASKED[_\s][A-Z]+\]?", " ", text, flags=re.IGNORECASE)
     text = _VPA_HANDLE_RE.sub(" ", text)
+    text = _LEADING_DATE_RE.sub(" ", text)
+    text = _LEADING_SHORT_DATE_RE.sub(" ", text)
     text = _INVOICE_TAG_RE.sub(" ", text)
     text = _LONG_DIGITS_RE.sub(" ", text)
+    text = _QR_NOISE_RE.sub(" ", text)
     text = text.replace("/", " / ")
     text = text.replace("-", " - ")
 
     # Repeatedly strip leading payment rail prefixes and separators
     cleaned = text.upper()
+    cleaned = _BRANCH_TAIL_RE.sub(" ", cleaned).strip()
     for _ in range(3):
         updated = _MERCHANT_PREFIX_RE.sub("", cleaned).strip(" /-:.,")
         if updated == cleaned:
@@ -147,10 +179,10 @@ def normalize_merchant(raw: str) -> str:
     cleaned = _PUNCT_RE.sub(" ", cleaned)
     cleaned = _MULTI_SPACE_RE.sub(" ", cleaned).strip()
 
-    # Remove dangling short rail markers left between slashes
+    # Remove dangling bank IFSC codes, rail markers, and pure digits
     tokens = [
         tok for tok in cleaned.split()
-        if tok not in {"DR", "CR", "UPI", "ACH", "NACH", "IMPS", "NEFT", "RTGS", "POS", "TO", "BY"}
+        if tok not in _BANK_CODE_NOISE and not tok.isdigit()
     ]
     result = " ".join(tokens).strip()
     if not result:
