@@ -415,12 +415,140 @@ def reconcile_statement_rows(rows: list[dict[str, Any]]) -> tuple[bool, list[dic
     return (len(mismatched) == 0), mismatched
 
 
+_UPI_DATE_RE = re.compile(
+    r"\b([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9},?\s+\d{4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b"
+)
+_UPI_DIRECTION_RE = re.compile(
+    r"(Paid\s+to|Received\s+from|Money\s+sent\s+to|Sent\s+to|Refund\s+from|Bill\s+paid\s+to)\s+(.+)",
+    re.IGNORECASE,
+)
+_UPI_AMOUNT_RE = re.compile(
+    r"(?:₹|INR|Rs\.?)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)",
+    re.IGNORECASE,
+)
+_UPI_NOISE_TAIL_RE = re.compile(
+    r"\s+(?:DEBIT|CREDIT|Transaction\s+ID|UTR|Paid\s+by|Debited\s+from|Credited\s+to|UPI\s+Transaction|₹|INR|Rs\.?).*$",
+    re.IGNORECASE,
+)
+
+
+def detect_statement_type(full_text: str) -> str:
+    """Distinguish between PhonePe UPI, Google Pay UPI, and Bank statements."""
+    low = (full_text or "").lower()
+    if "phonepe" in low and ("paid to" in low or "received from" in low or "utr no" in low or "transaction statement" in low):
+        return "phonepe"
+    if ("google pay" in low or "gpay" in low) and ("paid to" in low or "received from" in low or "upi transaction id" in low):
+        return "gpay"
+    return "bank"
+
+
+def _parse_upi_date_to_iso(date_str: str) -> str:
+    cleaned = re.sub(r",", "", re.sub(r"\s+", " ", date_str.strip()))
+    for fmt in (
+        "%b %d %Y",
+        "%B %d %Y",
+        "%d %b %Y",
+        "%d %B %Y",
+        "%d/%m/%Y",
+        "%d-%m-%Y",
+        "%d/%m/%y",
+        "%d-%m-%y",
+    ):
+        try:
+            dt = datetime.strptime(cleaned, fmt)
+            return dt.strftime("%Y-%m-%dT12:00:00+00:00")
+        except ValueError:
+            continue
+    return _parse_date_to_iso(date_str)
+
+
+def _extract_upi_statement_rows(full_text: str) -> list[dict[str, Any]]:
+    """Parse PhonePe / Google Pay transaction statement PDFs into clean rows.
+
+    Handles blocks containing:
+      - Date (e.g. `Dec 27, 2026` or `27 Dec, 2026`)
+      - Direction + Merchant (`Paid to Swiggy` / `Received from Rahul`)
+      - Amount (`₹450`, `₹1,250.50`, `DEBIT ₹450`, `CREDIT ₹500`)
+    """
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in full_text.splitlines() if ln.strip()]
+    rows: list[dict[str, Any]] = []
+    i = 0
+
+    while i < len(lines):
+        line = lines[i]
+        dir_match = _UPI_DIRECTION_RE.search(line)
+        if not dir_match:
+            i += 1
+            continue
+
+        direction_raw = dir_match.group(1).lower()
+        merchant_part = dir_match.group(2).strip()
+        merchant_clean = _UPI_NOISE_TAIL_RE.sub("", merchant_part).strip(" -:,.|")
+        if not merchant_clean or len(merchant_clean) < 2:
+            i += 1
+            continue
+
+        # Build a tight context window (2 lines before, 3 lines after) to find date & amount
+        ctx_before = lines[max(0, i - 2) : i]
+        ctx_after = lines[i : min(len(lines), i + 4)]
+        ctx_str = " | ".join(ctx_before + ctx_after)
+
+        # Find date (prefer line itself or lines immediately before)
+        date_str: str | None = None
+        for cand in reversed(ctx_before + [line] + ctx_after[:2]):
+            dm = _UPI_DATE_RE.search(cand)
+            if dm:
+                date_str = dm.group(1)
+                break
+        if not date_str:
+            i += 1
+            continue
+
+        # Find amount (prefer current line or lines immediately after)
+        amt_val: float | None = None
+        for cand in ctx_after:
+            am = _UPI_AMOUNT_RE.search(cand)
+            if am:
+                amt_val = _parse_money(am.group(1))
+                if amt_val is not None and amt_val > 0:
+                    break
+        if amt_val is None or amt_val <= 0:
+            i += 1
+            continue
+
+        is_credit = (
+            "received from" in direction_raw
+            or "refund from" in direction_raw
+            or (
+                re.search(r"\bCREDIT\b", ctx_str, re.IGNORECASE) is not None
+                and re.search(r"\bDEBIT\b", ctx_str, re.IGNORECASE) is None
+            )
+        )
+        debit = 0.0 if is_credit else round(abs(amt_val), 2)
+        credit = round(abs(amt_val), 2) if is_credit else 0.0
+
+        rows.append(
+            {
+                "date": date_str,
+                "txn_timestamp": _parse_upi_date_to_iso(date_str),
+                "narration_raw": merchant_clean[:120],
+                "debit": debit,
+                "credit": credit,
+                "current_balance": None,
+            }
+        )
+        i += 1
+
+    return rows
+
+
 def parse_bank_statement_pdf(
     pdf_bytes: bytes,
     password: str | None = None,
 ) -> dict[str, Any]:
-    """Extract & mathematically verify transactions from a digital bank e-statement PDF.
+    """Extract & verify transactions from a Bank, PhonePe, or Google Pay PDF.
 
+    Auto-detects statement type (`bank`, `phonepe`, or `gpay`).
     Supports optional `password` for encrypted Indian bank e-statements.
     Raises HTTP 422 if the PDF is empty, encrypted with wrong/missing password,
     or contains no extractable text (scanned image PDF).
@@ -428,11 +556,12 @@ def parse_bank_statement_pdf(
     if not pdf_bytes:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Uploaded PDF is empty. Please upload a digital bank e-statement PDF.",
+            detail="Uploaded PDF is empty. Please upload a digital bank or UPI statement PDF.",
         )
 
     extracted_rows: list[dict[str, Any]] = []
     all_text_parts: list[str] = []
+    per_page_data: list[tuple[str, list[list[list[str | None]]]]] = []
 
     try:
         open_kwargs: dict[str, Any] = {}
@@ -444,13 +573,8 @@ def parse_bank_statement_pdf(
                 if not page_text:
                     continue
                 all_text_parts.append(page_text)
-
                 tables = page.extract_tables() or []
-                page_rows = _extract_rows_from_tables(tables) if tables else []
-                # If table extraction returned suspiciously low count or huge narrations, try text fallback
-                if not page_rows:
-                    page_rows = _extract_rows_from_text(page_text)
-                extracted_rows.extend(page_rows)
+                per_page_data.append((page_text, tables))
     except HTTPException:
         raise
     except Exception as exc:
@@ -462,20 +586,44 @@ def parse_bank_statement_pdf(
             ) from exc
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Could not read PDF file: {exc}. Please upload a valid digital bank e-statement PDF.",
+            detail=f"Could not read PDF file: {exc}. Please upload a valid digital bank or UPI statement PDF.",
         ) from exc
 
-    if not "".join(all_text_parts).strip():
+    full_text = "\n".join(all_text_parts)
+    if not full_text.strip():
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 "No selectable text detected in this PDF (appears to be a scanned image). "
-                "Please upload a digital bank e-statement PDF for balance-verified extraction."
+                "Please upload a digital bank or UPI e-statement PDF."
             ),
         )
 
-    reconciliation_passed, mismatched_rows = reconcile_statement_rows(extracted_rows)
+    statement_type = detect_statement_type(full_text)
 
+    if statement_type in {"phonepe", "gpay"}:
+        extracted_rows = _extract_upi_statement_rows(full_text)
+        # Safety fallback: if UPI regex found nothing, try standard bank table/text parser
+        if not extracted_rows:
+            for page_text, tables in per_page_data:
+                page_rows = _extract_rows_from_tables(tables) if tables else []
+                if not page_rows:
+                    page_rows = _extract_rows_from_text(page_text)
+                extracted_rows.extend(page_rows)
+    else:
+        for page_text, tables in per_page_data:
+            page_rows = _extract_rows_from_tables(tables) if tables else []
+            if not page_rows:
+                page_rows = _extract_rows_from_text(page_text)
+            extracted_rows.extend(page_rows)
+
+    has_balances = any(r.get("current_balance") is not None for r in extracted_rows)
+    if has_balances:
+        reconciliation_passed, mismatched_rows = reconcile_statement_rows(extracted_rows)
+    else:
+        reconciliation_passed, mismatched_rows = True, []
+
+    mode_label = "UPI" if statement_type in {"phonepe", "gpay"} else "BANK"
     transactions: list[dict[str, Any]] = []
     for row in extracted_rows:
         credit = float(row.get("credit") or 0.0)
@@ -486,7 +634,12 @@ def parse_bank_statement_pdf(
         amount = credit if txn_type == "CREDIT" else debit
         raw_narration = str(row.get("narration_raw") or "")
         scrubbed = scrub_pii(raw_narration)
-        merchant_norm = normalize_merchant(raw_narration)
+        # For UPI statements, preserve the clean human-readable merchant name directly
+        merchant_norm = (
+            re.sub(r"\s+", " ", raw_narration.strip()).upper()[:80]
+            if statement_type in {"phonepe", "gpay"}
+            else normalize_merchant(raw_narration)
+        )
 
         transactions.append(
             {
@@ -499,7 +652,7 @@ def parse_bank_statement_pdf(
                 "debit": round(debit, 2),
                 "credit": round(credit, 2),
                 "txn_type": txn_type,
-                "mode": "BANK",
+                "mode": mode_label,
                 "current_balance": row.get("current_balance"),
                 "category": "Transfers & Others",
                 "category_confidence": None,
@@ -508,6 +661,8 @@ def parse_bank_statement_pdf(
         )
 
     return {
+        "statement_type": statement_type,
+        "has_running_balance": has_balances,
         "parsed_count": len(transactions),
         "reconciliation_passed": reconciliation_passed,
         "mismatched_rows": mismatched_rows,

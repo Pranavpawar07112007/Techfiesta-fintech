@@ -365,7 +365,8 @@ def ingest_pdf_statement(
         }
         enriched_txns.append(txn_enriched)
         if txn_enriched["dedupe_hash"] not in existing_hashes and txn_enriched["amount"] > 0:
-            db_rows.append(_to_db_transaction_row(user_id, account_id, txn_enriched, source="pdf"))
+            txn_source = "upi" if parsed.get("statement_type") in {"phonepe", "gpay"} else "pdf"
+            db_rows.append(_to_db_transaction_row(user_id, account_id, txn_enriched, source=txn_source))
             existing_hashes.add(txn_enriched["dedupe_hash"])
 
     if db_rows:
@@ -395,6 +396,8 @@ def ingest_pdf_statement(
                 pass
 
     return {
+        "statement_type": parsed.get("statement_type", "bank"),
+        "has_running_balance": parsed.get("has_running_balance", False),
         "parsed_count": parsed["parsed_count"],
         "reconciliation_passed": parsed["reconciliation_passed"],
         "mismatched_rows": parsed["mismatched_rows"],

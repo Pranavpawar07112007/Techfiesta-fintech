@@ -134,9 +134,23 @@ export function ImportTransactionsDialog({
       }
 
       const response = await apiUpload<
-        PdfIngestResponse & { balance_updated?: boolean; new_balance?: number | null }
+        PdfIngestResponse & {
+          statement_type?: 'bank' | 'phonepe' | 'gpay';
+          has_running_balance?: boolean;
+          balance_updated?: boolean;
+          new_balance?: number | null;
+        }
       >(isCsv ? '/api/v1/ingest/csv' : '/api/v1/ingest/pdf', formData);
       setResult(response);
+
+      const typeLabel =
+        response.statement_type === 'phonepe'
+          ? 'PhonePe UPI'
+          : response.statement_type === 'gpay'
+            ? 'Google Pay UPI'
+            : isCsv
+              ? 'Bank CSV'
+              : 'Bank PDF';
 
       const balNote =
         response.balance_updated && response.new_balance != null
@@ -144,10 +158,13 @@ export function ImportTransactionsDialog({
           : '';
 
       toast({
-        title: response.reconciliation_passed
-          ? `${isCsv ? 'CSV' : 'PDF'} Imported & Math Verified`
-          : `${isCsv ? 'CSV' : 'PDF'} Imported (Check Reconciliation)`,
-        description: `Parsed and imported ${response.parsed_count} transaction(s).${balNote}`,
+        title:
+          response.has_running_balance === false
+            ? `${typeLabel} Statement Imported`
+            : response.reconciliation_passed
+              ? `${typeLabel} Imported & Math Verified`
+              : `${typeLabel} Imported (Check Reconciliation)`,
+        description: `Detected ${typeLabel} and imported ${response.parsed_count} transaction(s).${balNote}`,
       });
       onSuccess?.();
     } catch (err) {
@@ -189,15 +206,30 @@ export function ImportTransactionsDialog({
 
         {!result ? (
           <div className="space-y-4 py-2">
-            <Alert>
-              <Info className="h-4 w-4" />
-              <AlertTitle>Digital PDF e-Statements Only</AlertTitle>
-              <AlertDescription>
-                Upload a text-selectable bank e-statement PDF (HDFC, ICICI, SBI,
-                Axis, etc.). Scanned image PDFs intentionally return HTTP 422
-                instead of guessing unverified OCR balances.
-              </AlertDescription>
-            </Alert>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border bg-muted/20 p-3 text-xs space-y-1.5">
+                <p className="font-semibold text-foreground">
+                  Bank Statement (PDF / CSV)
+                </p>
+                <p className="text-emerald-700 dark:text-emerald-400">
+                  + Complete: salary, EMIs, ATM, running balance &amp; math check
+                </p>
+                <p className="text-muted-foreground">
+                  &minus; Messy/truncated merchant names; may require a PDF password
+                </p>
+              </div>
+              <div className="rounded-lg border bg-muted/20 p-3 text-xs space-y-1.5">
+                <p className="font-semibold text-foreground">
+                  UPI Statement (GPay / PhonePe PDF)
+                </p>
+                <p className="text-emerald-700 dark:text-emerald-400">
+                  + Clean real merchant names, accurate categories, no password
+                </p>
+                <p className="text-muted-foreground">
+                  &minus; UPI-only: misses salary, EMIs, ATM &amp; running balance
+                </p>
+              </div>
+            </div>
 
             {accounts.length > 0 && (
               <div className="space-y-1.5">
