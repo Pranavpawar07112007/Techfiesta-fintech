@@ -23,7 +23,6 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   TrendingDown,
   TrendingUp,
   X,
@@ -784,7 +783,6 @@ export function WhatIfSimulator() {
           size="sm"
           onClick={() => applyPreset('car_goa')}
         >
-          <Sparkles className="mr-1.5 size-3.5 text-primary" />
           Car EMI + Goa Trip
         </Button>
         <Button

@@ -120,10 +120,9 @@ export function EditTransactionDialog({
 
       if (categoryChanged) {
         await apiPost<FeedbackResponse>('/api/v1/ml/feedback', {
-          transaction_id: transaction.id,
-          merchant_normalized:
-            transaction.merchant_normalized || data.merchant_raw.trim(),
-          corrected_category: data.category,
+          merchant_name:
+            transaction.merchant_normalized || transaction.merchant_name || data.merchant_raw.trim(),
+          category: data.category,
         });
         toast({
           title: 'Category Updated',

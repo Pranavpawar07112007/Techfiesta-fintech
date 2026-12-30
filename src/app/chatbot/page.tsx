@@ -20,7 +20,6 @@ import {
   Send,
   Loader2,
   AlertTriangle,
-  Sparkles,
   Mic,
   MicOff,
 } from 'lucide-react';
@@ -310,7 +309,7 @@ function ChatbotContent() {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <CardTitle className="flex items-center gap-2">
-                    <Sparkles className="text-primary" />
+                    <Bot className="text-primary" />
                     FinSaathi AI Advisor
                   </CardTitle>
                   <CardDescription>

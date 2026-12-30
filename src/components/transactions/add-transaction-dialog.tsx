@@ -24,7 +24,7 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { format } from 'date-fns';
-import { Loader2, Sparkles } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { apiPost } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -372,10 +372,8 @@ export function AddTransactionDialog({
                 onClick={() => void handlePredictCategory()}
                 disabled={isPredicting}
               >
-                {isPredicting ? (
+                {isPredicting && (
                   <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="mr-2 h-3.5 w-3.5" />
                 )}
                 Suggest via ML
               </Button>

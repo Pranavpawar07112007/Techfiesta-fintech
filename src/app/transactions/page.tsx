@@ -225,9 +225,9 @@ export default function TransactionsPage() {
     setUpdatingTxnId(txn.id);
     try {
       await apiPost<FeedbackResponse>('/api/v1/ml/feedback', {
-        transaction_id: txn.id,
-        merchant_normalized: txn.merchant_normalized || txn.merchant_raw,
-        corrected_category: newCategory,
+        merchant_name:
+          txn.merchant_normalized || txn.merchant_name || txn.merchant_raw || txn.description || 'UNKNOWN',
+        category: newCategory,
       });
       toast({
         title: 'Rule Learned',

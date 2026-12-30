@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
-import { AlertTriangle, Loader2, Sparkles } from 'lucide-react';
+import { AlertTriangle, Loader2, ShieldCheck } from 'lucide-react';
 import { apiPost } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -72,15 +72,14 @@ export function CreateRuleDialog({
     setIsSaving(true);
     setError(null);
     try {
-      const res = await apiPost<FeedbackResponse>('/api/v1/ml/feedback', {
-        transaction_id: transactions[0]?.id ?? null,
-        merchant_normalized: pattern,
-        corrected_category: category,
+      const res = await apiPost<FeedbackResponse & { updated_transactions?: number }>('/api/v1/ml/feedback', {
+        merchant_name: pattern,
+        category,
       });
 
       toast({
         title: 'Tier-1 Rule Learned',
-        description: `Tier-1 rule learned — future transactions from this merchant will auto-tag (${res.updated_count} row(s) backfilled).`,
+        description: `Tier-1 rule learned — future transactions from this merchant will auto-tag (${res.updated_transactions ?? res.updated_count ?? 0} row(s) backfilled).`,
       });
       setIsOpen(false);
       onSuccess?.();
@@ -98,7 +97,7 @@ export function CreateRuleDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-primary" />
+            <ShieldCheck className="h-5 w-5 text-primary" />
             Create Tier-1 Merchant Rule
           </DialogTitle>
           <DialogDescription>

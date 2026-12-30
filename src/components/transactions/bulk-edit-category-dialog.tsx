@@ -63,9 +63,8 @@ export function BulkEditCategoryDialog({
         if (!merchant || seenMerchants.has(merchant)) continue;
         seenMerchants.add(merchant);
         await apiPost<FeedbackResponse>('/api/v1/ml/feedback', {
-          transaction_id: txn.id,
-          merchant_normalized: merchant,
-          corrected_category: selectedCategory,
+          merchant_name: merchant,
+          category: selectedCategory,
         });
       }
 
