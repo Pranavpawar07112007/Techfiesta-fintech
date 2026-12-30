@@ -451,7 +451,12 @@ function ChatbotContent() {
                 >
                   {isListening ? <MicOff /> : <Mic />}
                 </Button>
-                <Button type="submit" size="icon" disabled={isSubmitting}>
+                <Button
+                  type="submit"
+                  size="icon"
+                  disabled={isSubmitting}
+                  aria-label="Send message"
+                >
                   {isSubmitting ? (
                     <Loader2 className="animate-spin" />
                   ) : (

@@ -92,6 +92,7 @@ const MONTHS = [
 ];
 
 const NEEDS_REVIEW_THRESHOLD = 0.72;
+const PAGE_SIZE = 50;
 
 export default function TransactionsPage() {
   const { toast } = useToast();
@@ -134,6 +135,7 @@ export default function TransactionsPage() {
   const [filterType, setFilterType] = useState<string>('all');
   const [filterAccount, setFilterAccount] = useState<string>('all');
   const [filterReviewOnly, setFilterReviewOnly] = useState<boolean>(false);
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const accountsMap = useMemo(
     () => new Map(accounts.map((acc) => [acc.id, acc.name])),
@@ -603,7 +605,20 @@ export default function TransactionsPage() {
                     </TableRow>
                   ))
                 ) : filteredTransactions.length > 0 ? (
-                  filteredTransactions.map((txn) => {
+                  filteredTransactions
+                    .slice(
+                      (Math.min(
+                        currentPage,
+                        Math.max(1, Math.ceil(filteredTransactions.length / PAGE_SIZE))
+                      ) -
+                        1) *
+                        PAGE_SIZE,
+                      Math.min(
+                        currentPage,
+                        Math.max(1, Math.ceil(filteredTransactions.length / PAGE_SIZE))
+                      ) * PAGE_SIZE
+                    )
+                    .map((txn) => {
                     const confidence =
                       txn.category_confidence != null
                         ? Number(txn.category_confidence)
@@ -799,6 +814,52 @@ export default function TransactionsPage() {
                 )}
               </TableBody>
             </Table>
+
+            {filteredTransactions.length > PAGE_SIZE && (() => {
+              const totalPages = Math.max(
+                1,
+                Math.ceil(filteredTransactions.length / PAGE_SIZE)
+              );
+              const safePage = Math.min(currentPage, totalPages);
+              const startIdx = (safePage - 1) * PAGE_SIZE + 1;
+              const endIdx = Math.min(
+                safePage * PAGE_SIZE,
+                filteredTransactions.length
+              );
+              return (
+                <div className="mt-4 flex flex-col gap-2 border-t pt-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+                  <span className="tabular-nums">
+                    Showing {startIdx.toLocaleString('en-IN')}–
+                    {endIdx.toLocaleString('en-IN')} of{' '}
+                    {filteredTransactions.length.toLocaleString('en-IN')}{' '}
+                    transactions
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={safePage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    >
+                      Previous
+                    </Button>
+                    <span className="tabular-nums px-1">
+                      Page {safePage} of {totalPages}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={safePage >= totalPages}
+                      onClick={() =>
+                        setCurrentPage((p) => Math.min(totalPages, p + 1))
+                      }
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
           </CardContent>
         </Card>
       </main>
