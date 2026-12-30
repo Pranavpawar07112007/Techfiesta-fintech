@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, UploadFile, status
@@ -65,7 +66,8 @@ async def upload_pdf(
     pdf_bytes = await file.read()
     clean_account_id = account_id.strip() if account_id and account_id.strip() else None
     clean_password = password if password else None
-    return ingest_pdf_statement(
+    return await asyncio.to_thread(
+        ingest_pdf_statement,
         client=client,
         user_id=user.user_id,
         pdf_bytes=pdf_bytes,
@@ -88,7 +90,8 @@ async def upload_csv(
         )
     csv_bytes = await file.read()
     clean_account_id = account_id.strip() if account_id and account_id.strip() else None
-    return ingest_csv_statement(
+    return await asyncio.to_thread(
+        ingest_csv_statement,
         client=client,
         user_id=user.user_id,
         csv_bytes=csv_bytes,

@@ -340,15 +340,20 @@ def ingest_pdf_statement(
 
     db_rows: list[dict[str, Any]] = []
     enriched_txns: list[dict[str, Any]] = []
+    cat_cache: dict[tuple[str, str], dict[str, Any]] = {}
 
     for txn in parsed["transactions"]:
-        cat_res = _safe_categorize(
-            merchant_raw=txn["merchant_raw"],
-            narration=txn["narration_scrubbed"],
-            amount=float(txn["amount"]),
-            txn_type=str(txn["txn_type"]),
-            user_rules=user_rules,
-        )
+        cache_key = (str(txn["merchant_raw"]).strip().upper(), str(txn["txn_type"]))
+        cat_res = cat_cache.get(cache_key)
+        if cat_res is None:
+            cat_res = _safe_categorize(
+                merchant_raw=txn["merchant_raw"],
+                narration=txn["narration_scrubbed"],
+                amount=float(txn["amount"]),
+                txn_type=str(txn["txn_type"]),
+                user_rules=user_rules,
+            )
+            cat_cache[cache_key] = cat_res
         txn_enriched = {
             **txn,
             "merchant_normalized": cat_res["merchant_normalized"],
@@ -399,11 +404,12 @@ def ingest_pdf_statement(
         "statement_type": parsed.get("statement_type", "bank"),
         "has_running_balance": parsed.get("has_running_balance", False),
         "parsed_count": parsed["parsed_count"],
+        "inserted_count": len(db_rows),
         "reconciliation_passed": parsed["reconciliation_passed"],
         "mismatched_rows": parsed["mismatched_rows"],
         "balance_updated": balance_updated,
         "new_balance": new_balance,
-        "transactions": enriched_txns,
+        "transactions": enriched_txns[:500],
     }
 
 

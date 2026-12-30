@@ -569,20 +569,30 @@ def parse_bank_statement_pdf(
 
     extracted_rows: list[dict[str, Any]] = []
     all_text_parts: list[str] = []
-    per_page_data: list[tuple[str, list[list[list[str | None]]]]] = []
+    statement_type = "bank"
 
     try:
         open_kwargs: dict[str, Any] = {}
         if password:
             open_kwargs["password"] = password
         with pdfplumber.open(io.BytesIO(pdf_bytes), **open_kwargs) as pdf:
-            for page in pdf.pages:
+            for page_idx, page in enumerate(pdf.pages):
                 page_text = (page.extract_text(x_tolerance=2, y_tolerance=3) or "").strip()
                 if not page_text:
                     continue
                 all_text_parts.append(page_text)
-                tables = page.extract_tables() or []
-                per_page_data.append((page_text, tables))
+                if page_idx == 0:
+                    statement_type = detect_statement_type(page_text)
+                # For bank statements, parse page-by-page immediately so we never
+                # hold all tables in RAM (crucial on 512 MB containers).
+                if statement_type == "bank":
+                    tables = page.extract_tables() or []
+                    page_rows = _extract_rows_from_tables(tables) if tables else []
+                    if not page_rows:
+                        page_rows = _extract_rows_from_text(page_text)
+                    extracted_rows.extend(page_rows)
+                # Free pdfplumber's per-page object cache to keep memory flat.
+                page.flush_cache()
     except HTTPException:
         raise
     except Exception as exc:
@@ -607,23 +617,19 @@ def parse_bank_statement_pdf(
             ),
         )
 
-    statement_type = detect_statement_type(full_text)
+    # Re-confirm statement type on full text if page 1 looked generic
+    if statement_type == "bank":
+        detected_full = detect_statement_type(full_text)
+        if detected_full in {"phonepe", "gpay"}:
+            statement_type = detected_full
+            extracted_rows = []
 
     if statement_type in {"phonepe", "gpay"}:
         extracted_rows = _extract_upi_statement_rows(full_text)
-        # Safety fallback: if UPI regex found nothing, try standard bank table/text parser
+        # Safety fallback: if UPI regex found nothing, try standard text parser
         if not extracted_rows:
-            for page_text, tables in per_page_data:
-                page_rows = _extract_rows_from_tables(tables) if tables else []
-                if not page_rows:
-                    page_rows = _extract_rows_from_text(page_text)
-                extracted_rows.extend(page_rows)
-    else:
-        for page_text, tables in per_page_data:
-            page_rows = _extract_rows_from_tables(tables) if tables else []
-            if not page_rows:
-                page_rows = _extract_rows_from_text(page_text)
-            extracted_rows.extend(page_rows)
+            for page_text in all_text_parts:
+                extracted_rows.extend(_extract_rows_from_text(page_text))
 
     has_balances = any(r.get("current_balance") is not None for r in extracted_rows)
     if has_balances:
